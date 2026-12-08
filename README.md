@@ -562,6 +562,16 @@ To keep the default configuration and add additional toolsets:
 GITHUB_TOOLSETS="default,stargazers" ./github-mcp-server
 ```
 
+A few tools in default toolsets are opt-in: `default` leaves them out to keep the
+default tool definitions small. They are `assign_copilot_to_issue`, `delete_file`,
+`fork_repository`, `get_team_members`, `list_issue_fields`, `sub_issue_write` and
+`update_issue_comment`. Name them with `--tools` (`X-MCP-Tools` remotely) to add them
+to the default configuration, or name their toolset explicitly:
+
+```bash
+GITHUB_TOOLSETS="default" GITHUB_TOOLS="sub_issue_write" ./github-mcp-server
+```
+
 ### Insiders Mode
 
 The local GitHub MCP Server offers an insiders version with early access to new features and experimental tools.

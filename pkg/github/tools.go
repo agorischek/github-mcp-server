@@ -222,7 +222,7 @@ func newToolConfig(opts []ToolOption) toolConfig {
 // AllTools returns all tools with their embedded toolset metadata.
 // Tool functions return ServerTool directly with toolset info.
 func AllTools(t translations.TranslationHelperFunc, opts ...ToolOption) []inventory.ServerTool {
-	return withCSVOutput([]inventory.ServerTool{
+	return withOptInTools(withCSVOutput([]inventory.ServerTool{
 		// Context tools
 		GetMe(t),
 		GetTeams(t),
@@ -422,7 +422,30 @@ func AllTools(t translations.TranslationHelperFunc, opts ...ToolOption) []invent
 		GranularUnhidePullRequestReviewComment(t),
 		GranularHidePullRequestReview(t),
 		GranularUnhidePullRequestReview(t),
-	})
+	}))
+}
+
+// OptInToolNames lists tools that belong to default toolsets but are left out
+// of the default selection, so fewer tool definitions load by default. They
+// remain available by naming them with --tools (X-MCP-Tools), alongside
+// --toolsets=default if desired, or by naming their toolset explicitly.
+var OptInToolNames = []string{
+	"assign_copilot_to_issue",
+	"delete_file",
+	"fork_repository",
+	"get_team_members",
+	"list_issue_fields",
+	"sub_issue_write",
+	"update_issue_comment",
+}
+
+func withOptInTools(tools []inventory.ServerTool) []inventory.ServerTool {
+	for i := range tools {
+		if slices.Contains(OptInToolNames, tools[i].Tool.Name) {
+			tools[i].ExcludeFromDefault = true
+		}
+	}
+	return tools
 }
 
 // ToBoolPtr converts a bool to a *bool pointer.

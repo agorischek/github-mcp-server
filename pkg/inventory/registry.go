@@ -46,6 +46,9 @@ type Inventory struct {
 	// enabledToolsets when non-nil, only include tools/resources/prompts from these toolsets
 	// when nil, all toolsets are enabled
 	enabledToolsets map[ToolsetID]bool
+	// defaultOnlyToolsets are enabled toolsets selected only through the
+	// "default" keyword; their ExcludeFromDefault tools stay disabled.
+	defaultOnlyToolsets map[ToolsetID]bool
 	// additionalTools are specific tools that bypass toolset filtering (but still respect read-only)
 	// These are additive - a tool is included if it matches toolset filters OR is in this set
 	additionalTools map[string]bool
@@ -113,8 +116,9 @@ func (r *Inventory) ForMCPRequest(method string, itemName string) *Inventory {
 		prompts:              r.prompts,
 		deprecatedAliases:    r.deprecatedAliases,
 		readOnly:             r.readOnly,
-		enabledToolsets:      r.enabledToolsets, // shared, not modified
-		additionalTools:      r.additionalTools, // shared, not modified
+		enabledToolsets:      r.enabledToolsets,     // shared, not modified
+		defaultOnlyToolsets:  r.defaultOnlyToolsets, // shared, not modified
+		additionalTools:      r.additionalTools,     // shared, not modified
 		featureChecker:       r.featureChecker,
 		filters:              r.filters, // shared, not modified
 		unrecognizedToolsets: r.unrecognizedToolsets,

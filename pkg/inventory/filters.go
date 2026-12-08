@@ -49,8 +49,13 @@ func (r *Inventory) isToolEnabled(ctx context.Context, tool *ServerTool, feature
 		}
 	}
 	// 3. Apply selection and request-static MCP availability.
-	if (r.additionalTools == nil || !r.additionalTools[tool.Tool.Name]) && !r.isToolsetEnabled(tool.Toolset.ID) {
-		return false
+	if !r.additionalTools[tool.Tool.Name] {
+		if !r.isToolsetEnabled(tool.Toolset.ID) {
+			return false
+		}
+		if tool.ExcludeFromDefault && r.defaultOnlyToolsets[tool.Toolset.ID] {
+			return false
+		}
 	}
 	switch featureDecisionForToolAvailability(ctx, tool.availability()) {
 	case excludeToolBeforeFeatureRule:

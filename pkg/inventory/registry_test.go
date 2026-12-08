@@ -2557,3 +2557,43 @@ func TestForMCPRequest_PreservesInstructions(t *testing.T) {
 			"instructions must be preserved for %s (server identity)", m)
 	}
 }
+
+func TestExcludeFromDefault(t *testing.T) {
+	optIn := mockToolWithDefault("opt_in_tool", "repos", true, true)
+	optIn.ExcludeFromDefault = true
+	tools := []ServerTool{
+		mockToolWithDefault("default_tool", "repos", true, true),
+		optIn,
+		mockTool("other_tool", "gists", true),
+	}
+
+	tests := []struct {
+		name     string
+		toolsets []string
+		tools    []string
+		want     []string
+	}{
+		{name: "implicit default", toolsets: nil, want: []string{"default_tool"}},
+		{name: "default keyword", toolsets: []string{"default"}, want: []string{"default_tool"}},
+		{name: "default plus named tool", toolsets: []string{"default"}, tools: []string{"opt_in_tool"}, want: []string{"default_tool", "opt_in_tool"}},
+		{name: "named tool alone", toolsets: []string{}, tools: []string{"opt_in_tool"}, want: []string{"opt_in_tool"}},
+		{name: "toolset named explicitly", toolsets: []string{"repos"}, want: []string{"default_tool", "opt_in_tool"}},
+		{name: "default and toolset named", toolsets: []string{"default", "repos"}, want: []string{"default_tool", "opt_in_tool"}},
+		{name: "all", toolsets: []string{"all"}, want: []string{"default_tool", "opt_in_tool", "other_tool"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			inv := mustBuild(t, NewBuilder().SetTools(tools).WithToolsets(tc.toolsets).WithTools(tc.tools))
+			var got []string
+			for _, tool := range inv.AvailableTools(context.Background()) {
+				got = append(got, tool.Tool.Name)
+			}
+			require.ElementsMatch(t, tc.want, got)
+
+			if len(tc.tools) == 0 {
+				listed := inv.ForMCPRequest(MCPMethodToolsList, "")
+				require.Len(t, listed.AvailableTools(context.Background()), len(tc.want))
+			}
+		})
+	}
+}

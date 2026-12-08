@@ -216,6 +216,7 @@ func (b *Builder) Build() (*Inventory, error) {
 
 	// Process toolsets and pre-compute metadata in a single pass
 	r.enabledToolsets, r.unrecognizedToolsets, r.toolsetIDs, r.toolsetIDSet, r.defaultToolsetIDs, r.toolsetDescriptions = b.processToolsets()
+	r.defaultOnlyToolsets = b.defaultOnlyToolsets(r.defaultToolsetIDs)
 
 	// Build set of valid tool names for validation
 	validToolNames := make(map[string]bool, len(tools))
@@ -367,6 +368,40 @@ func (b *Builder) processToolsets() (map[ToolsetID]bool, []string, []ToolsetID, 
 		enabledToolsets[id] = true
 	}
 	return enabledToolsets, unrecognized, allToolsetIDs, validIDs, defaultToolsetIDList, descriptions
+}
+
+// defaultOnlyToolsets returns the default toolsets that the "default" keyword
+// (or no toolset configuration) enables and that are not also named
+// explicitly. Tools marked ExcludeFromDefault are left out of these toolsets.
+func (b *Builder) defaultOnlyToolsets(defaultIDs []ToolsetID) map[ToolsetID]bool {
+	toolsetIDs := b.toolsetIDs
+	if b.toolsetIDsIsNil {
+		toolsetIDs = []string{"default"}
+	}
+
+	usesDefault := false
+	named := make(map[ToolsetID]bool, len(toolsetIDs))
+	for _, id := range toolsetIDs {
+		switch trimmed := strings.TrimSpace(id); trimmed {
+		case "all":
+			return nil
+		case "default":
+			usesDefault = true
+		default:
+			named[ToolsetID(trimmed)] = true
+		}
+	}
+	if !usesDefault {
+		return nil
+	}
+
+	defaultOnly := make(map[ToolsetID]bool, len(defaultIDs))
+	for _, id := range defaultIDs {
+		if !named[id] {
+			defaultOnly[id] = true
+		}
+	}
+	return defaultOnly
 }
 
 // mcpAppsMetaKeys lists the Meta keys that carry MCP Apps UI metadata.

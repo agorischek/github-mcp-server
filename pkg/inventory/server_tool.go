@@ -162,6 +162,11 @@ type ServerTool struct {
 	// ScopeAccess controls fixed-token visibility and per-call OAuth challenges.
 	ScopeAccess ScopeAccess
 
+	// ExcludeFromDefault leaves the tool out of the default selection even
+	// though its toolset is a default toolset. Naming the toolset explicitly,
+	// enabling all toolsets, or naming the tool with WithTools enables it.
+	ExcludeFromDefault bool
+
 	registerTyped              func(*mcp.Server, *typedToolRegistration, ProtocolEra, ...ToolHandlerMiddleware)
 	prepareTyped               func(*mcp.Tool) *typedToolRegistration
 	handlerMiddlewareProviders []ToolHandlerMiddlewareProvider
