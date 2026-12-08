@@ -1,0 +1,11 @@
+{
+  "format": "projections.renderer",
+  "version": 0,
+  "name": "tool-selection",
+  "title": "Tool selection",
+  "handles": [],
+  "comparisonModes": [
+    "diff",
+    "side-by-side"
+  ]
+}

@@ -1,0 +1,37 @@
+format: projections.rules
+version: 0
+selectors:
+  entities:
+    default-selection:
+      description: The tools a client gets with no configuration (--toolsets=default).
+      kind: selection
+      id: 'selection:default'
+    opt-in-tools:
+      description: Tools the stock server offers, but not by default.
+      kind: tool
+      data: {selection: opt-in}
+rules:
+  - id: default-selection-tool-budget
+    description: The default selection loads at most 40 tools, so clients that load every definition stay lean.
+    enforcement: advisory
+    must:
+      select: default-selection
+      expression: item.data.tools <= 40
+      message: >-
+        'The default selection loads ' + string(item.data.tools) + ' tools, over the budget of 40.'
+  - id: default-selection-token-budget
+    description: The default selection's tool definitions stay at or under about 25,000 tokens (JSON bytes ÷ 4).
+    enforcement: advisory
+    must:
+      select: default-selection
+      expression: item.data.approxTokens <= 25000
+      message: >-
+        'The default selection loads about ' + string(item.data.approxTokens) + ' tokens of tool definitions, over the budget of 25,000.'
+  - id: opt-in-tools-stay-selectable
+    description: A tool left out of the default selection can still be enabled on its own by naming it (X-MCP-Tools or --tools).
+    enforcement: required
+    must:
+      select: opt-in-tools
+      expression: item.data.availability.byName == true
+      message: >-
+        prose.code(item.label) + ' is opt-in but naming it in X-MCP-Tools or --tools does not enable it.'

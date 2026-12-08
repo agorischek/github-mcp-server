@@ -1,0 +1,41 @@
+{
+  "format": "projections.scenarios",
+  "version": 0,
+  "title": "Tool selection",
+  "renderer": "tool-selection",
+  "scenarios": [
+    {
+      "id": "default-selection-3931",
+      "title": "Seven tools leave the default selection",
+      "description": "Discussion #3931: assign_copilot_to_issue, delete_file, fork_repository, get_team_members, list_issue_fields, sub_issue_write and update_issue_comment become opt-in (47 to 40 default tools).",
+      "before": "fixtures/3931-before.json",
+      "after": "fixtures/3931-after.json"
+    },
+    {
+      "id": "schema-change-3937",
+      "title": "An opt-in tool's enum gains a value",
+      "description": "#3937 adds swift to list_global_security_advisories' ecosystem enum, trimmed to the security_advisories toolset.",
+      "before": "fixtures/3937-before.json",
+      "after": "fixtures/3937-after.json"
+    },
+    {
+      "id": "tool-added-3986",
+      "title": "A feature-flagged tool is added",
+      "description": "#3986 adds enable_pull_request_auto_merge behind pull_requests_granular, trimmed to the pull_requests toolset.",
+      "before": "fixtures/3986-before.json",
+      "after": "fixtures/3986-after.json"
+    },
+    {
+      "id": "flag-removed-3727",
+      "title": "A feature flag is removed",
+      "description": "#3727 removes thread_resolution_reason, changing two pull request tools' schemas.",
+      "before": "fixtures/3727-before.json",
+      "after": "fixtures/3727-after.json"
+    },
+    {
+      "id": "one-revision",
+      "title": "One revision",
+      "extraction": "fixtures/3931-before.json"
+    }
+  ]
+}

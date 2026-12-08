@@ -1,0 +1,54 @@
+format: projections.rule-tests
+version: 0
+cases:
+  - name: a default selection over both budgets is reported
+    rules: [default-selection-tool-budget, default-selection-token-budget]
+    extraction:
+      protocolVersion: 0
+      schema: api/v0
+      entities:
+        - {id: 'selection:default', kind: selection, label: Default, data: {signature: '47 tools', tools: 47, approxTokens: 26348}}
+      relationships: []
+    expect:
+      default-selection-tool-budget:
+        outcome: violation
+        selected: 1
+        violations:
+          - entity: 'selection:default'
+      default-selection-token-budget:
+        outcome: violation
+        selected: 1
+        violations:
+          - entity: 'selection:default'
+  - name: a default selection within both budgets passes
+    rules: [default-selection-tool-budget, default-selection-token-budget]
+    extraction:
+      protocolVersion: 0
+      schema: api/v0
+      entities:
+        - {id: 'selection:default', kind: selection, label: Default, data: {signature: '40 tools', tools: 40, approxTokens: 22490}}
+        - {id: 'selection:all', kind: selection, label: All toolsets, data: {signature: '97 tools', tools: 97, approxTokens: 59776}}
+      relationships: []
+    expect:
+      default-selection-tool-budget:
+        outcome: pass
+        selected: 1
+      default-selection-token-budget:
+        outcome: pass
+        selected: 1
+  - name: an opt-in tool that naming does not enable is reported
+    rules: [opt-in-tools-stay-selectable]
+    extraction:
+      protocolVersion: 0
+      schema: api/v0
+      entities:
+        - {id: 'tool:fork_repository', kind: tool, label: fork_repository, data: {signature: '(owner: string, repo: string)', selection: opt-in, availability: {byName: true}}}
+        - {id: 'tool:delete_file', kind: tool, label: delete_file, data: {signature: '(path: string)', selection: opt-in, availability: {byName: false}}}
+        - {id: 'tool:get_me', kind: tool, label: get_me, data: {signature: '()', selection: default, availability: {byName: true}}}
+      relationships: []
+    expect:
+      opt-in-tools-stay-selectable:
+        outcome: violation
+        selected: 2
+        violations:
+          - entity: 'tool:delete_file'

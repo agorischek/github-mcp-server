@@ -1,0 +1,7 @@
+{
+  "format": "projections.environment",
+  "version": 0,
+  "prepare": [
+    {"id": "go-modules", "run": ["go", "mod", "download"], "key": ["go.mod", "go.sum"]}
+  ]
+}

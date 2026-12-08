@@ -1,0 +1,75 @@
+{
+  "id": "tool-selection",
+  "title": "Tool selection",
+  "description": "Every MCP tool with its toolset, access, input schema and definition size, and which tools each configuration selects: the default selection, opt-in tools and toolsets, read-only and insiders modes, feature flags and remote-only toolsets.",
+  "extractor": {
+    "command": [
+      "go",
+      "-C",
+      ".github/projections/tool-selection/extractor",
+      "run",
+      "."
+    ],
+    "sources": [
+      ".github/projections/tool-selection/extractor"
+    ]
+  },
+  "renderer": {
+    "bundle": ".github/projections/tool-selection/renderer/dist",
+    "sources": [
+      ".github/projections/tool-selection/renderer/src",
+      ".github/projections/tool-selection/renderer/package.json",
+      ".github/projections/tool-selection/renderer/package-lock.json",
+      ".github/projections/tool-selection/renderer/vite.config.ts"
+    ]
+  },
+  "execution": {
+    "timeoutMs": 600000,
+    "determinism": "environmental",
+    "environment": [
+      "HOME",
+      "GOPATH",
+      "GOMODCACHE",
+      "GOTOOLCHAIN",
+      "GOFLAGS"
+    ],
+    "scope": [
+      "go.mod",
+      "go.sum",
+      "pkg",
+      "internal",
+      ".github/projections/tool-selection/extractor"
+    ],
+    "prepare": [
+      "go-modules"
+    ]
+  },
+  "presentation": {
+    "kinds": {
+      "tool": {
+        "noun": {
+          "singular": "tool",
+          "plural": "tools"
+        }
+      },
+      "toolset": {
+        "noun": {
+          "singular": "toolset",
+          "plural": "toolsets"
+        }
+      },
+      "selection": {
+        "noun": {
+          "singular": "selection",
+          "plural": "selections"
+        }
+      },
+      "feature-flag": {
+        "noun": {
+          "singular": "feature flag",
+          "plural": "feature flags"
+        }
+      }
+    }
+  }
+}
