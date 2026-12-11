@@ -1,2 +1,4 @@
 github.com/githubnext/projections/packages/extractors/sdk-go v0.0.0-20261208193431-440530dbef65 h1:fjCZ8izVZXgkVv5Q/njAWUXEFOolzQVCQGbY/3Ojwgw=
 github.com/githubnext/projections/packages/extractors/sdk-go v0.0.0-20261208193431-440530dbef65/go.mod h1:vFaY/9PZqgmTxwSCPk+G0opHfD4/XiyMwLF2cKiulVo=
+github.com/githubnext/projections/packages/extractors/sdk-go v0.4.0 h1:gL1fV9Appd9AN02tdHa0l7C8YvctfSjFiKMk5HMbVIU=
+github.com/githubnext/projections/packages/extractors/sdk-go v0.4.0/go.mod h1:vFaY/9PZqgmTxwSCPk+G0opHfD4/XiyMwLF2cKiulVo=
