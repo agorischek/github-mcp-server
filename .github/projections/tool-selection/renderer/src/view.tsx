@@ -1,9 +1,8 @@
 import {useMemo} from 'react'
 import type {ReactNode} from 'react'
-import {diffModel, isChanged, summaryChange, token} from '@githubnext/projections-sdk/kit'
+import {diffModel, isChanged, summaryChange} from '@githubnext/projections-sdk/kit'
 import type {Entity, Extraction} from '@githubnext/projections-sdk/kit'
 import {
-  Code,
   ContentView,
   DataTable,
   EmptyDomain,
@@ -12,9 +11,7 @@ import {
   Facts,
   Fold,
   Group,
-  Inline,
   Stack,
-  StatusNotice,
   Text,
   ValueChange,
   useFolds,
@@ -33,8 +30,6 @@ import {
   isTool,
   isToolset,
   laneOf,
-  laneTitles,
-  lanes,
   signatureOf,
   tallies,
   tokensOf,
@@ -44,7 +39,7 @@ import {
   toolsetRoleText,
   toolsText,
 } from './model.js'
-import type {Lane, LaneTally, Tallies} from './model.js'
+import type {Lane, Tallies} from './model.js'
 
 type Props = RendererProps
 type Row = Props['model']['entities'][number]
@@ -121,9 +116,9 @@ function itemsOf(props: Props): Item[] {
 
 /**
  * The tool-selection projection: which of github-mcp-server's tools a client gets by default, and what it takes to
- * get the rest. The default selection's size leads; then each toolset splits its tools into lanes by how they are
- * selected (loaded by default, opt-in, behind a feature flag), so a tool that leaves the default selection is seen
- * moving lanes inside its toolset.
+ * get the rest. The default selection's size leads; then each toolset lists its tools in a table by how they are
+ * selected (loaded by default, opt-in, behind a feature flag), so a tool that leaves the default selection reads as
+ * its Selection cell changing.
  */
 export function View(props: Props) {
   const items = useMemo(() => itemsOf(props), [props.model, props.diff, props.pane, props.progress])
@@ -131,35 +126,51 @@ export function View(props: Props) {
   const counts = useMemo(() => ({before: tallies(before), after: tallies(after)}), [before, after])
 
   const toolsets = useMemo(() => items.filter(item => isToolset(item.entity)).sort((a, b) => compareToolsets(a.entity, b.entity)), [items])
+  // A toolset's tools as table rows, from both revisions: the table draws each in the version it shows.
   const toolsByToolset = useMemo(() => {
-    const byToolset = new Map<string, Item[]>()
-    for (const item of items) {
-      if (!isTool(item.entity)) continue
-      const id = toolsetOf(item.entity)
-      byToolset.set(id, [...(byToolset.get(id) ?? []), item])
+    const byToolset = new Map<string, Row[]>()
+    for (const row of props.model.entities) {
+      const tool = row.after ?? row.before
+      if (!tool || !isTool(tool)) continue
+      const id = toolsetOf(tool)
+      byToolset.set(id, [...(byToolset.get(id) ?? []), row])
     }
     return byToolset
-  }, [items])
+  }, [props.model])
 
-  // In the Changes scope a toolset shows when it, or a tool in it, changed; the rest fold. Its lanes fold by the
-  // host's scope, which keeps a change's neighbors as context.
+  // In the Changes scope a toolset shows when it, or a tool in it, changed; the rest fold. Its table folds its
+  // unchanged tools by the host's scope.
   const toolsetScope = useMemo(() => {
     if (!props.scope) return undefined
     const changes = props.scope.changes
     const shown = new Set(
       toolsets
-        .filter(toolset => changes.has(toolset.id) || (toolsByToolset.get(toolset.entity.label) ?? []).some(tool => changes.has(tool.id)))
+        .filter(toolset => changes.has(toolset.id) || (toolsByToolset.get(toolset.entity.label) ?? []).some(row => changes.has(row.id)))
         .map(toolset => toolset.id),
     )
     return {...props.scope, shown}
   }, [props.scope, toolsets, toolsByToolset])
-  const {entries, expand, collapse} = useFolds(toolsets, item => item.id, toolsetScope)
+  // Without the Changes scope (one revision, or a comparison's All), toolsets a client only opts into that didn't change
+  // share one table, so the view leads with what every client loads.
+  const summarized = useMemo(
+    () =>
+      props.scope
+        ? new Set<string>()
+        : new Set(
+            toolsets
+              .filter(toolset => toolsetRole(toolset.entity) !== 'default' && !isChanged(toolset.row))
+              .filter(toolset => !(toolsByToolset.get(toolset.entity.label) ?? []).some(isChanged))
+              .map(toolset => toolset.id),
+          ),
+    [props.scope, toolsets, toolsByToolset],
+  )
+  const listed = useMemo(() => toolsets.filter(toolset => !summarized.has(toolset.id)), [toolsets, summarized])
+  const {entries, expand, collapse} = useFolds(listed, item => item.id, toolsetScope)
 
   if (!items.length) return <EmptyDomain>This revision has no tools.</EmptyDomain>
   return (
     <ContentView>
       <Stack gap={4}>
-        <Headline before={before} after={after} comparing={props.comparing} />
         <SelectionLedger {...props} />
         {entries.map(entry =>
           entry.type === 'fold' ? (
@@ -175,52 +186,47 @@ export function View(props: Props) {
               key={entry.item.id}
               props={props}
               toolset={entry.item}
-              tools={toolsByToolset.get(entry.item.entity.label) ?? []}
+              rows={toolsByToolset.get(entry.item.entity.label) ?? []}
               counts={counts}
-              scope={props.scope}
             />
           ),
         )}
+        <DefinitionChanges props={props} />
+        <OptInToolsets props={props} rows={toolsets.filter(toolset => summarized.has(toolset.id)).map(toolset => toolset.row)} counts={counts} />
         <FlagTable {...props} />
       </Stack>
     </ContentView>
   )
 }
 
-/** The one sentence a reviewer needs: what moves in or out of the default selection, and what it costs. */
-function Headline({before, after, comparing}: {before?: Extraction; after?: Extraction; comparing: boolean}) {
-  if (!comparing) return null
+/**
+ * What a reviewer needs first, as the selection table's heading: what moves in or out of the default selection, then
+ * whether the tools stay available and what the default selection's definitions cost. Undefined when nothing moves.
+ */
+function headline(before: Extraction | undefined, after: Extraction | undefined, comparing: boolean) {
+  if (!comparing) return undefined
   const {leave, join, stayAvailable} = defaultMoves(before, after)
-  if (!leave.length && !join.length) return null
+  if (!leave.length && !join.length) return undefined
   const was = defaultSelection(before)
   const now = defaultSelection(after)
-  const parts: string[] = []
   const count = was && now && was.tools !== now.tools ? ` (${was.tools} → ${now.tools})` : ''
-  if (leave.length) {
-    const available =
+  const moves: string[] = []
+  if (leave.length) moves.push(`${toolsText(leave.length)} ${leave.length === 1 ? 'leaves' : 'leave'} the default selection${count}`)
+  if (join.length) moves.push(`${toolsText(join.length)} ${join.length === 1 ? 'joins' : 'join'} it${leave.length ? '' : count}`)
+  const notes: string[] = []
+  if (leave.length)
+    notes.push(
       stayAvailable.length === leave.length
         ? `${leave.length === 1 ? 'it stays' : 'all stay'} available by opting in`
-        : `${stayAvailable.length} of ${leave.length} stay available by opting in`
-    parts.push(`${toolsText(leave.length)} ${leave.length === 1 ? 'leaves' : 'leave'} the default selection${count}; ${available}`)
-  }
-  if (join.length) parts.push(`${toolsText(join.length)} ${join.length === 1 ? 'joins' : 'join'} the default selection${leave.length ? '' : count}`)
+        : `${stayAvailable.length} of ${leave.length} stay available by opting in`,
+    )
   const delta = was && now ? now.tokens - was.tokens : 0
-  const share = was && was.tokens ? Math.round((Math.abs(delta) / was.tokens) * 1000) / 10 : 0
-  const sign = delta <= 0 ? '−' : '+'
-  return (
-    <StatusNotice>
-      <Stack gap={1}>
-        <Text variant="heading">{parts.join('. ')}.</Text>
-        {was && now && delta !== 0 && (
-          <Text variant="meta" tone="muted">
-            Default tool definitions {tokensText(was.tokens)} → {tokensText(now.tokens)} ({sign}
-            {Math.abs(delta).toLocaleString('en-US')} tokens, {sign}
-            {share}%)
-          </Text>
-        )}
-      </Stack>
-    </StatusNotice>
-  )
+  if (was && now && delta !== 0) {
+    const share = was.tokens ? Math.round((Math.abs(delta) / was.tokens) * 1000) / 10 : 0
+    const sign = delta < 0 ? '−' : '+'
+    notes.push(`default definitions ${tokensText(was.tokens)} → ${tokensText(now.tokens)} (${sign}${share}%)`)
+  }
+  return {title: moves.join('; '), meta: notes.join(' · ')}
 }
 
 const selectionColumns: DataTableColumn<Entity>[] = [
@@ -232,7 +238,7 @@ const selectionColumns: DataTableColumn<Entity>[] = [
 
 /** What each configuration loads: tool count and approximate size of the definitions a client receives. */
 function SelectionLedger(props: Props) {
-  const tableProps = useTableProps(props)
+  const tableProps = useTableProps(props, 'selections')
   const rows = useMemo(
     () =>
       props.model.entities
@@ -240,122 +246,101 @@ function SelectionLedger(props: Props) {
         .sort((a, b) => selectionOrder.indexOf(a.id) - selectionOrder.indexOf(b.id)),
     [props.model],
   )
+  const {before, after} = revisions(props.init)
+  const lead = headline(before, after, props.comparing)
   if (!rows.length) return null
   return (
-    <Group title="Tool definitions each configuration loads">
+    <Group title={lead?.title ?? 'Tool definitions each configuration loads'} meta={lead?.meta}>
       <DataTable {...tableProps} label="Selections" noun="selections" columns={selectionColumns} rows={rows} sort={null} />
     </Group>
   )
 }
 
-const flagColumns: DataTableColumn<Entity>[] = [
-  {id: 'flag', label: 'Feature flag', value: entity => entity.label, font: 'code'},
-  {id: 'insiders', label: 'In insiders mode', value: entity => (entity.data?.insiders === true ? 'Yes' : 'No')},
-]
+/** A toolset's tools and their definitions' size, over every lane, in the revision that tally counts. */
+const toolsetTotal = (tallies: Tallies, toolset: Entity) => {
+  const tally = tallies.get(toolset.label)
+  if (!tally) return undefined
+  return Object.values(tally).reduce((sum, lane) => ({tools: sum.tools + lane.tools, tokens: sum.tokens + lane.tokens}), {...emptyTally})
+}
+
+/** Toolsets a client only opts into, unchanged: one row each, so they don't push what every client loads down the view. */
+function OptInToolsets({props, rows, counts}: {props: Props; rows: Row[]; counts: {before: Tallies; after: Tallies}}) {
+  const tableProps = useTableProps(props, 'opt-in-toolsets')
+  const columns = useMemo<DataTableColumn<Entity>[]>(
+    () => [
+      {id: 'toolset', label: 'Toolset', value: entity => entity.label, font: 'code'},
+      {id: 'kind', label: 'Kind', value: entity => toolsetRoleText[toolsetRole(entity)]},
+      {id: 'tools', label: 'Tools', value: entity => toolsetTotal(counts.after, entity)?.tools, sort: 'number'},
+      {id: 'tokens', label: '≈ Tokens', value: entity => toolsetTotal(counts.after, entity)?.tokens, sort: 'number'},
+    ],
+    [counts],
+  )
+  if (!rows.length) return null
+  return (
+    <Group title="Toolsets a client opts into">
+      <DataTable {...tableProps} label="Opt-in toolsets" noun="toolsets" columns={columns} rows={rows} sort={null} />
+    </Group>
+  )
+}
+
+/** The tools each feature flag enables in one revision, and their definitions' size. */
+function flagTotals(extraction: Extraction | undefined) {
+  const totals = new Map<string, {tools: number; tokens: number}>()
+  for (const entity of extraction?.entities ?? []) {
+    if (!isTool(entity)) continue
+    for (const flag of flagsOf(entity)) {
+      const total = totals.get(flag) ?? {tools: 0, tokens: 0}
+      totals.set(flag, {tools: total.tools + 1, tokens: total.tokens + tokensOf(entity)})
+    }
+  }
+  return totals
+}
 
 function FlagTable(props: Props) {
-  const tableProps = useTableProps(props)
+  const tableProps = useTableProps(props, 'feature-flags')
   const rows = useMemo(() => props.model.entities.filter(row => isFlag(row.after ?? row.before)), [props.model])
+  const {after} = revisions(props.init)
+  const columns = useMemo<DataTableColumn<Entity>[]>(() => {
+    const totals = flagTotals(after)
+    return [
+      {id: 'flag', label: 'Feature flag', value: entity => entity.label, font: 'code'},
+      {id: 'tools', label: 'Tools', value: entity => totals.get(entity.label)?.tools, sort: 'number'},
+      {id: 'tokens', label: '≈ Tokens', value: entity => totals.get(entity.label)?.tokens, sort: 'number'},
+      {id: 'insiders', label: 'In insiders mode', value: entity => (entity.data?.insiders === true ? 'Yes' : 'No')},
+    ]
+  }, [after])
   if (!rows.length || (props.scope && !rows.some(row => props.scope!.changes.has(row.id)))) return null
   return (
     <Group title="Feature flags">
-      <DataTable {...tableProps} label="Feature flags" noun="feature flags" columns={flagColumns} rows={rows} />
+      <DataTable {...tableProps} label="Feature flags" noun="feature flags" columns={columns} rows={rows} />
     </Group>
   )
 }
 
-function ToolsetGroup({
-  props,
-  toolset,
-  tools,
-  counts,
-  scope,
-}: {
-  props: Props
-  toolset: Item
-  tools: Item[]
-  counts: {before: Tallies; after: Tallies}
-  scope: Props['scope']
-}) {
-  const id = toolset.entity.label
-  const holdsChanges = tools.some(tool => isChanged(tool.row))
-  const tally = (side: Tallies, lane: Lane): LaneTally => side.get(id)?.[lane] ?? emptyTally
-  // The default lane always shows, since it is what every client loads. In the Changes scope another lane shows only
-  // when its tools or its count changed.
-  const shownLanes = lanes.filter(lane => {
-    const was = tally(counts.before, lane)
-    const now = tally(counts.after, lane)
-    if (!was.tools && !now.tools) return false
-    if (lane === 'default' || !scope) return true
-    return was.tools !== now.tools || tools.some(tool => laneOf(tool.entity) === lane && scope.changes.has(tool.id))
-  })
-  const description = toolset.entity.data?.description as string | undefined
-  return (
-    <Group
-      id={toolset.id}
-      title={id}
-      titleFont="code"
-      meta={toolsetRoleText[toolsetRole(toolset.entity)]}
-      selected={props.selectedId === toolset.id}
-      onSelect={props.onSelect}
-      change={toolset.row}
-      emphasis={isChanged(toolset.row) ? props.emphasis(toolset.row) : 0}
-      mark={toolset.mark}
-      holdsChanges={holdsChanges}
-      padded
-    >
-      <Stack gap={3}>
-        {description && (
-          <Text variant="meta" tone="muted">
-            {description}
-          </Text>
-        )}
-        {shownLanes.length === 0 ? (
-          <Text variant="meta" tone="muted">
-            Its tools are defined by the remote server, not this repository.
-          </Text>
-        ) : (
-          <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 22rem), 1fr))', alignItems: 'start', gap: token.space(3)}}>
-            {shownLanes.map(lane => (
-              <LaneView
-                key={lane}
-                lane={lane}
-                props={props}
-                tools={tools.filter(tool => laneOf(tool.entity) === lane)}
-                before={tally(counts.before, lane)}
-                after={tally(counts.after, lane)}
-                scope={scope}
-              />
-            ))}
-          </div>
-        )}
-      </Stack>
-    </Group>
-  )
+const laneWords: Record<Lane, string> = {default: 'Default', 'opt-in': 'Opt-in', 'feature-flag': 'Feature flag'}
+
+/** How a tool is selected, as its Selection cell says it: its lane, or for a flagged tool the flag that enables it. */
+const selectionText = (tool: Entity) => (laneOf(tool) === 'feature-flag' ? flagsOf(tool).join(', ') : laneWords[laneOf(tool)])
+
+/** A flag's name is code; a lane's name is words. */
+const selectionFont = (tool: Entity) => (laneOf(tool) === 'feature-flag' ? 'code' : 'text')
+
+const laneRank: Record<Lane, number> = {default: 0, 'opt-in': 1, 'feature-flag': 2}
+
+/** Tools in a toolset's table: those loaded by default first, then opt-in, then flagged, each by name. */
+const compareTools = (a: Row, b: Row) => {
+  const was = a.after ?? a.before
+  const now = b.after ?? b.before
+  if (!was || !now) return 0
+  return laneRank[laneOf(was)] - laneRank[laneOf(now)] || (was.label < now.label ? -1 : was.label > now.label ? 1 : 0)
 }
 
-/** What a person does to get a lane's tools, said once under its title. */
-const laneHints: Record<Lane, ReactNode> = {
-  default: 'Every client gets these definitions',
-  'opt-in': (
-    <>
-      Name the tool in <Code>X-MCP-Tools</Code> or <Code>--tools</Code>, or name its toolset
-    </>
-  ),
-  'feature-flag': (
-    <>
-      Enable its flag in <Code>X-MCP-Features</Code> or <Code>--features</Code>
-    </>
-  ),
-}
-
-const laneStyle = (lane: Lane) => ({
-  border: `1px ${lane === 'default' ? 'solid' : 'dotted'} ${token.color(lane === 'default' ? 'border-emphasis' : 'border')}`,
-  borderRadius: token.radius('md'),
-  padding: token.space(3),
-  background: lane === 'default' ? token.color('surface-inset') : 'transparent',
-  minWidth: 0,
-})
+const toolColumns: DataTableColumn<Entity>[] = [
+  {id: 'tool', label: 'Tool', value: entity => entity.label, font: 'code'},
+  {id: 'selection', label: 'Selection', value: selectionText, font: selectionFont},
+  {id: 'access', label: 'Access', value: accessOf},
+  {id: 'tokens', label: '≈ Tokens', value: tokensOf, sort: 'number'},
+]
 
 /** A lane's measure: one revision's, or in diff mode the old value struck through before the new one, then its unit. */
 function measure(props: Props, before: number, after: number, unit: (n: number) => string, prefix = ''): ReactNode {
@@ -368,65 +353,73 @@ function measure(props: Props, before: number, after: number, unit: (n: number) 
   )
 }
 
-const toolUnit = (n: number) => (n === 1 ? 'tool' : 'tools')
+const defaultUnit = () => 'by default'
 const tokenUnit = () => 'tokens'
 
+/** A tool behind a feature flag in both revisions that didn't change. */
+const isFlaggedAndUnchanged = (row: Row) =>
+  !isChanged(row) && [row.before, row.after].every(tool => !tool || laneOf(tool) === 'feature-flag')
 
-function LaneView({
-  lane,
-  props,
-  tools,
-  before,
-  after,
-  scope,
-}: {
-  lane: Lane
-  props: Props
-  tools: Item[]
-  before: LaneTally
-  after: LaneTally
-  scope: Props['scope']
-}) {
-  const sorted = useMemo(() => [...tools].sort((a, b) => (a.entity.label < b.entity.label ? -1 : a.entity.label > b.entity.label ? 1 : 0)), [tools])
-  const {entries, expand, collapse} = useFolds(sorted, item => item.id, scope)
+/** Whether a tool changed in a way its table row doesn't show: its parameters, description or toolset. */
+const changedBeyondRow = (row: Row) =>
+  !!row.before &&
+  !!row.after &&
+  isChanged(row) &&
+  (signatureOf(row.before) !== signatureOf(row.after) ||
+    row.before.data?.description !== row.after.data?.description ||
+    toolsetOf(row.before) !== toolsetOf(row.after))
+
+/**
+ * A toolset: its tools as a table (how each is selected, its access and its definition's size), headed by what the
+ * toolset loads by default.
+ */
+function ToolsetGroup({props, toolset, rows, counts}: {props: Props; toolset: Item; rows: Row[]; counts: {before: Tallies; after: Tallies}}) {
+  const id = toolset.entity.label
+  const tableProps = useTableProps(props, `toolset:${id}`)
+  // Without the Changes scope, tools behind a feature flag that didn't change are counted here and listed by flag in the
+  // Feature flags table, so the toolset's table holds what a client can select.
+  const flagged = useMemo(() => (props.scope ? [] : rows.filter(isFlaggedAndUnchanged)), [rows, props.scope])
+  const sorted = useMemo(() => rows.filter(row => !flagged.includes(row)).sort(compareTools), [rows, flagged])
+  const was = counts.before.get(id)?.default ?? emptyTally
+  const now = counts.after.get(id)?.default ?? emptyTally
+  const role = toolsetRole(toolset.entity)
+  const meta = (
+    <>
+      {toolsetRoleText[role]}
+      {(was.tools > 0 || now.tools > 0) && (
+        <>
+          {' · '}
+          {measure(props, was.tools, now.tools, defaultUnit)}
+          {' · '}
+          {measure(props, was.tokens, now.tokens, tokenUnit, '≈')}
+        </>
+      )}
+      {flagged.length > 0 && ` · ${flagged.length} behind feature flags`}
+    </>
+  )
   return (
-    <section aria-label={laneTitles[lane]} style={laneStyle(lane)}>
-      <Stack gap={2}>
-        <Stack gap={1}>
-          <Inline gap={2} align="baseline">
-            <Text variant="label">{laneTitles[lane]}</Text>
-            <Text variant="meta" tone="muted">
-              {measure(props, before.tools, after.tools, toolUnit)}
-              {lane === 'default' && <> · {measure(props, before.tokens, after.tokens, tokenUnit, '≈')}</>}
-            </Text>
-          </Inline>
-          <Text variant="meta" tone="subtle">
-            {laneHints[lane]}
-          </Text>
-        </Stack>
-        {entries.length > 0 && (
-          <Stack gap={2}>
-            {entries.map(entry =>
-              entry.type === 'fold' ? (
-                <Fold
-                  key={`fold:${entry.key}`}
-                  count={entry.items.length}
-                  noun="tools"
-                  open={entry.open}
-                  onToggle={() => (entry.open ? collapse : expand)(entry.key)}
-                />
-              ) : (
-                <ToolCard key={entry.item.id} item={entry.item} props={props} />
-              ),
-            )}
-          </Stack>
-        )}
-      </Stack>
-    </section>
+    <Group
+      id={toolset.id}
+      title={id}
+      titleFont="code"
+      meta={meta}
+      selected={props.selectedId === toolset.id}
+      onSelect={props.onSelect}
+      change={toolset.row}
+      emphasis={isChanged(toolset.row) ? props.emphasis(toolset.row) : 0}
+      mark={toolset.mark}
+      padded={sorted.length === 0}
+    >
+      {sorted.length === 0 ? (
+        <Text variant="meta" tone="muted">
+          Its tools are defined by the remote server, not this repository.
+        </Text>
+      ) : (
+        <DataTable {...tableProps} label={`${id} tools`} noun="tools" columns={toolColumns} rows={sorted} sort={null} />
+      )}
+    </Group>
   )
 }
-
-const laneWords: Record<Lane, string> = {default: 'default', 'opt-in': 'opt-in', 'feature-flag': 'feature flag'}
 
 /** A tool's parameters from its signature, by name (with `?` when optional), each with its type. */
 const parameters = (tool: Entity): Map<string, string> => {
@@ -471,70 +464,58 @@ function parameterFacts(was: Entity, now: Entity): ReactNode[] {
   return facts
 }
 
-const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, i) => value === b[i])
 
-function ToolCard({item, props}: {item: Item; props: Props}) {
-  const {entity, row} = item
-  const was = row.before
-  const now = row.after
-  const modified = props.comparing && was && now && isChanged(row)
+/** In the diff, the tools whose definitions changed beyond their table rows, a card each saying how. */
+function DefinitionChanges({props}: {props: Props}) {
+  const rows = useMemo(
+    () =>
+      props.diff
+        ? props.model.entities.filter(row => isTool(row.after ?? row.before) && changedBeyondRow(row)).sort(compareTools)
+        : [],
+    [props.model, props.diff],
+  )
+  if (!rows.length) return null
+  return (
+    <Group title="Changed definitions">
+      <Stack gap={2}>
+        {rows.map(row => (
+          <ToolCard key={row.id} row={row} props={props} />
+        ))}
+      </Stack>
+    </Group>
+  )
+}
+
+/** A tool whose definition changed beyond its table row: each changed field with its old and new value. */
+function ToolCard({row, props}: {row: Row; props: Props}) {
+  const was = row.before!
+  const now = row.after!
   const facts: ReactNode[] = []
-  if (modified) {
-    if (laneOf(was) !== laneOf(now))
-      facts.push(
-        <Fact key="selection" label="Selection">
-          <ValueChange variant="text" before={laneWords[laneOf(was)]} after={laneWords[laneOf(now)]} />
-        </Fact>,
-      )
-    if (toolsetOf(was) !== toolsetOf(now))
-      facts.push(
-        <Fact key="toolset" label="Toolset" font="code">
-          <ValueChange variant="text" font="code" before={toolsetOf(was)} after={toolsetOf(now)} />
-        </Fact>,
-      )
-    if (accessOf(was) !== accessOf(now))
-      facts.push(
-        <Fact key="access" label="Access">
-          <ValueChange variant="text" before={accessOf(was)} after={accessOf(now)} />
-        </Fact>,
-      )
-    if (signatureOf(was) !== signatureOf(now)) facts.push(...parameterFacts(was, now))
-    if (!sameList(flagsOf(was), flagsOf(now)))
-      facts.push(
-        <Fact key="flags" label="Feature flags" font="code">
-          <ValueChange font="code" before={flagsOf(was)} after={flagsOf(now)} />
-        </Fact>,
-      )
-    if (was.data?.description !== now.data?.description)
-      facts.push(
-        <Fact key="description" label="Description">
-          <ValueChange variant="text" before={String(was.data?.description ?? '')} after={String(now.data?.description ?? '')} />
-        </Fact>,
-      )
-    if (tokensOf(was) !== tokensOf(now))
-      facts.push(
-        <Fact key="size" label="Size">
-          <ValueChange variant="text" before={tokensText(tokensOf(was))} after={tokensText(tokensOf(now))} />
-        </Fact>,
-      )
-  }
-  if (laneOf(entity) === 'feature-flag' && !facts.length)
+  if (toolsetOf(was) !== toolsetOf(now))
     facts.push(
-      <Fact key="flag" label="Flag" font="code">
-        {flagsOf(entity).join(', ')}
+      <Fact key="toolset" label="Toolset" font="code">
+        <ValueChange variant="text" font="code" before={toolsetOf(was)} after={toolsetOf(now)} />
+      </Fact>,
+    )
+  if (signatureOf(was) !== signatureOf(now)) facts.push(...parameterFacts(was, now))
+  if (was.data?.description !== now.data?.description)
+    facts.push(
+      <Fact key="description" label="Description">
+        <ValueChange variant="text" before={String(was.data?.description ?? '')} after={String(now.data?.description ?? '')} />
       </Fact>,
     )
   return (
     <EntityCard
-      id={item.id}
-      label={entity.label}
+      id={row.id}
+      label={now.label}
       titleFont="code"
-      subtitle={`${accessOf(entity)} · ${tokensText(tokensOf(entity))}`}
-      selected={props.selectedId === item.id}
+      subtitle={toolsetOf(now)}
+      subtitleFont="code"
+      selected={props.selectedId === row.id}
       onSelect={props.onSelect}
       change={row}
-      emphasis={isChanged(row) ? props.emphasis(row) : 0}
-      mark={item.mark}
+      emphasis={props.emphasis(row)}
+      mark="modified"
     >
       {facts.length > 0 && <Facts>{facts}</Facts>}
     </EntityCard>

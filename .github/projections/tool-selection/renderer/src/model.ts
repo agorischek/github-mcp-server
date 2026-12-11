@@ -3,14 +3,6 @@ import type {Entity, Extraction} from '@githubnext/projections-sdk/kit'
 /** How the stock server (no feature flags) offers a tool: the lane it sits in. */
 export type Lane = 'default' | 'opt-in' | 'feature-flag'
 
-export const lanes: readonly Lane[] = ['default', 'opt-in', 'feature-flag']
-
-export const laneTitles: Record<Lane, string> = {
-  default: 'Loaded by default',
-  'opt-in': 'Opt-in',
-  'feature-flag': 'Behind a feature flag',
-}
-
 
 export const isTool = (entity: Entity | undefined) => entity?.kind === 'tool'
 export const isToolset = (entity: Entity | undefined) => entity?.kind === 'toolset'
