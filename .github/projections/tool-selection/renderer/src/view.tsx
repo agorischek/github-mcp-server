@@ -19,10 +19,10 @@ import {
   Text,
   ValueChange,
   ValueList,
-  useFolds,
   useTableProps,
 } from '@githubnext/projections-sdk/kit/react'
 import type {DataTableColumn, RendererProps, ViewOptions} from '@githubnext/projections-sdk/kit/react'
+import {useScopeFold} from './folds.js'
 import {
   defaultSelectionId,
   laneRank,
@@ -174,8 +174,8 @@ export function View(props: Props) {
     return byToolset
   }, [props.model])
 
-  // In the Changes scope a toolset shows when it, or a tool in it, changed; the rest fold. Its table folds its
-  // unchanged tools by the host's scope.
+  // In the Changes scope a toolset shows when it, or a tool in it, changed; the rest fold together after them. Its
+  // table folds its unchanged tools by the host's scope.
   const toolsetScope = useMemo(() => {
     if (!props.scope) return undefined
     const changes = props.scope.changes
@@ -201,7 +201,7 @@ export function View(props: Props) {
     [props.scope, toolsets, toolsByToolset],
   )
   const listed = useMemo(() => toolsets.filter(toolset => !summarized.has(toolset.id)), [toolsets, summarized])
-  const {entries, expand, collapse} = useFolds(listed, item => item.id, toolsetScope)
+  const {entries, toggle} = useScopeFold(listed, item => item.id, toolsetScope?.shown)
 
   if (!props.model.entities.some(row => isTool(row.after ?? row.before))) return <EmptyDomain>This revision has no tools.</EmptyDomain>
   return (
@@ -214,8 +214,9 @@ export function View(props: Props) {
               key={`fold:${entry.key}`}
               count={entry.items.length}
               noun="toolsets"
+              singular="toolset"
               open={entry.open}
-              onToggle={() => (entry.open ? collapse : expand)(entry.key)}
+              onToggle={toggle}
             />
           ) : (
             <ToolsetGroup
