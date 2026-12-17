@@ -1,62 +1,93 @@
+import './table.css'
 import {useMemo} from 'react'
 import type {ReactNode} from 'react'
-import {diffModel, isChanged, summaryChange} from '@githubnext/projections-sdk/kit'
-import type {Entity, Extraction} from '@githubnext/projections-sdk/kit'
+import {diffModel, fieldLines, isChanged, listDiff, summaryChange} from '@githubnext/projections-sdk/kit'
+import type {Entity, Extraction, FieldLine, TableRow} from '@githubnext/projections-sdk/kit'
 import {
+  ChangeGlyph,
+  Code,
   ContentView,
   DataTable,
   EmptyDomain,
-  EntityCard,
   Fact,
   Facts,
   Fold,
   Group,
+  Identifier,
+  ProseDiff,
   Stack,
   Text,
   ValueChange,
+  ValueList,
   useFolds,
   useTableProps,
 } from '@githubnext/projections-sdk/kit/react'
 import type {DataTableColumn, RendererProps, ViewOptions} from '@githubnext/projections-sdk/kit/react'
 import {
+  defaultSelectionId,
+  laneRank,
+  laneWords,
+  leafToolFields,
+  selectionOrder,
+  shownLeaves,
+  shownToolFields,
+  tokenWords,
+  toolsetRoleText,
+} from './constants.js'
+import {
   accessOf,
   compareToolsets,
   defaultMoves,
   defaultSelection,
+  descriptionOf,
   emptyTally,
+  flagTotals,
   flagsOf,
+  formatCount,
   isFlag,
   isSelection,
   isTool,
   isToolset,
   laneOf,
+  noTokens,
+  parameterLines,
+  parameterNames,
+  rangeText,
   signatureOf,
   tallies,
   tokensOf,
-  tokensText,
   toolsetOf,
   toolsetRole,
-  toolsetRoleText,
-  toolsText,
+  toolsetTotal,
 } from './model.js'
-import type {Lane, Tallies} from './model.js'
+import type {LaneTally, Tallies, TokenEstimate} from './model.js'
 
 type Props = RendererProps
 type Row = Props['model']['entities'][number]
-type Mark = 'added' | 'removed' | 'modified' | 'renamed' | 'unchanged'
+type Side = 'before' | 'after'
 
-/** One entity as this view draws it: the version it shows, and in diff mode its change. */
+/** One version of a row as a table draws it: the entity one revision has, the row it belongs to and which side it is. */
 interface Item {
-  id: string
-  row: Row
   entity: Entity
-  mark?: Mark
+  row: Row
+  side: Side
 }
+
+type ItemRow = TableRow<Item>
+
+const toItemRow = (row: Row): ItemRow => ({
+  id: row.id,
+  status: row.status,
+  renamed: row.renamed,
+  before: row.before && {entity: row.before, row, side: 'before'},
+  after: row.after && {entity: row.after, row, side: 'after'},
+})
 
 const revisions = (init: Props['init']): {before?: Extraction; after?: Extraction} =>
   init.mode === 'comparison' ? {before: init.before, after: init.after} : {before: init.extraction, after: init.extraction}
 
-const selectionOrder = ['selection:default', 'selection:default-read-only', 'selection:default-insiders', 'selection:all', 'selection:all-read-only']
+const tokenNote = (tokens: TokenEstimate | undefined) =>
+  tokens?.estimator ? `${tokenWords.note} ${tokens.estimator} (${tokens.family ?? 'typical'})` : tokenWords.note
 
 export const options: ViewOptions = {
   nouns: {
@@ -95,37 +126,42 @@ export const options: ViewOptions = {
       facts.push({
         type: 'fact' as const,
         id: 'default-tokens',
-        count: now.tokens,
+        count: now.tokens.estimate,
         noun: {singular: 'default token', plural: 'default tokens'},
-        description: 'Approximate tokens of the tool definitions the default selection loads (JSON bytes ÷ 4)',
-        ...summaryChange(was?.tokens, now.tokens),
+        ids: [defaultSelectionId],
+        description: `Estimated tokens of the tool definitions the default selection loads; a real count likely falls in ${rangeText(now.tokens)}. ${tokenNote(now.tokens)}.`,
+        ...summaryChange(was?.tokens.estimate, now.tokens.estimate),
       })
     return facts
   },
 }
 
-/** The items to draw: the union of both revisions in diff mode, otherwise one revision (a held pane's). */
-function itemsOf(props: Props): Item[] {
-  if (props.diff) return diffModel(props.model).entities.map(item => ({id: item.id, row: item.row, entity: item.entity, mark: item.change}))
+/** The toolsets to draw: the union of both revisions in diff mode, otherwise one revision (a held pane's). */
+function toolsetsOf(props: Props) {
+  if (props.diff)
+    return diffModel(props.model)
+      .entities.filter(item => isToolset(item.entity))
+      .map(item => ({id: item.id, row: item.row, entity: item.entity, mark: item.change}))
   const side = props.pane ?? (props.progress < 0.5 ? 'before' : 'after')
   return props.model.entities.flatMap(row => {
     const entity = side === 'before' ? row.before : row.after
-    return entity ? [{id: row.id, row, entity}] : []
+    return entity && isToolset(entity) ? [{id: row.id, row, entity, mark: undefined}] : []
   })
 }
 
+type ToolsetItem = ReturnType<typeof toolsetsOf>[number]
+
 /**
  * The tool-selection projection: which of github-mcp-server's tools a client gets by default, and what it takes to
- * get the rest. The default selection's size leads; then each toolset lists its tools in a table by how they are
+ * get the rest. What each configuration loads leads; then each toolset lists its tools in a table by how they are
  * selected (loaded by default, opt-in, behind a feature flag), so a tool that leaves the default selection reads as
- * its Selection cell changing.
+ * its Selection cell changing, and a changed definition reads on its own row.
  */
 export function View(props: Props) {
-  const items = useMemo(() => itemsOf(props), [props.model, props.diff, props.pane, props.progress])
+  const toolsets = useMemo(() => toolsetsOf(props).sort((a, b) => compareToolsets(a.entity, b.entity)), [props.model, props.diff, props.pane, props.progress])
   const {before, after} = revisions(props.init)
   const counts = useMemo(() => ({before: tallies(before), after: tallies(after)}), [before, after])
 
-  const toolsets = useMemo(() => items.filter(item => isToolset(item.entity)).sort((a, b) => compareToolsets(a.entity, b.entity)), [items])
   // A toolset's tools as table rows, from both revisions: the table draws each in the version it shows.
   const toolsByToolset = useMemo(() => {
     const byToolset = new Map<string, Row[]>()
@@ -167,11 +203,11 @@ export function View(props: Props) {
   const listed = useMemo(() => toolsets.filter(toolset => !summarized.has(toolset.id)), [toolsets, summarized])
   const {entries, expand, collapse} = useFolds(listed, item => item.id, toolsetScope)
 
-  if (!items.length) return <EmptyDomain>This revision has no tools.</EmptyDomain>
+  if (!props.model.entities.some(row => isTool(row.after ?? row.before))) return <EmptyDomain>This revision has no tools.</EmptyDomain>
   return (
     <ContentView>
       <Stack gap={4}>
-        <SelectionLedger {...props} />
+        <SelectionTable {...props} />
         {entries.map(entry =>
           entry.type === 'fold' ? (
             <Fold
@@ -191,7 +227,6 @@ export function View(props: Props) {
             />
           ),
         )}
-        <DefinitionChanges props={props} />
         <OptInToolsets props={props} rows={toolsets.filter(toolset => summarized.has(toolset.id)).map(toolset => toolset.row)} counts={counts} />
         <FlagTable {...props} />
       </Stack>
@@ -200,198 +235,243 @@ export function View(props: Props) {
 }
 
 /**
- * What a reviewer needs first, as the selection table's heading: what moves in or out of the default selection, then
- * whether the tools stay available and what the default selection's definitions cost. Undefined when nothing moves.
+ * A table's first column: the row's name, with its change status as the kit's glyph at the end of the cell rather than
+ * in a Change column of its own. Plain text when the row is unchanged, so the kit sets it as a label.
  */
-function headline(before: Extraction | undefined, after: Extraction | undefined, comparing: boolean) {
-  if (!comparing) return undefined
-  const {leave, join, stayAvailable} = defaultMoves(before, after)
-  if (!leave.length && !join.length) return undefined
-  const was = defaultSelection(before)
-  const now = defaultSelection(after)
-  const count = was && now && was.tools !== now.tools ? ` (${was.tools} → ${now.tools})` : ''
-  const moves: string[] = []
-  if (leave.length) moves.push(`${toolsText(leave.length)} ${leave.length === 1 ? 'leaves' : 'leave'} the default selection${count}`)
-  if (join.length) moves.push(`${toolsText(join.length)} ${join.length === 1 ? 'joins' : 'join'} it${leave.length ? '' : count}`)
-  const notes: string[] = []
-  if (leave.length)
-    notes.push(
-      stayAvailable.length === leave.length
-        ? `${leave.length === 1 ? 'it stays' : 'all stay'} available by opting in`
-        : `${stayAvailable.length} of ${leave.length} stay available by opting in`,
-    )
-  const delta = was && now ? now.tokens - was.tokens : 0
-  if (was && now && delta !== 0) {
-    const share = was.tokens ? Math.round((Math.abs(delta) / was.tokens) * 1000) / 10 : 0
-    const sign = delta < 0 ? '−' : '+'
-    notes.push(`default definitions ${tokensText(was.tokens)} → ${tokensText(now.tokens)} (${sign}${share}%)`)
+function headingColumn(props: Props, id: string, label: string, font: 'text' | 'code'): DataTableColumn<Item> {
+  return {
+    id,
+    label,
+    value: item => item.entity.label,
+    font,
+    render: item => {
+      if (!isChanged(item.row)) return item.entity.label
+      return (
+        <span className="tool-selection-heading">
+          {font === 'code' ? <Identifier>{item.entity.label}</Identifier> : <span>{item.entity.label}</span>}
+          <span className="tool-selection-status">
+            <ChangeGlyph change={item.row} emphasis={props.emphasis(item.row)} />
+          </span>
+        </span>
+      )
+    },
   }
-  return {title: moves.join('; '), meta: notes.join(' · ')}
 }
 
-const selectionColumns: DataTableColumn<Entity>[] = [
-  {id: 'selection', label: 'Selection', value: entity => entity.label},
-  {id: 'tools', label: 'Tools', value: entity => entity.data?.tools as number, sort: 'number'},
-  {id: 'tokens', label: '≈ Tokens', value: entity => entity.data?.approxTokens as number, sort: 'number'},
-  {id: 'config', label: 'Flags', value: entity => (entity.data?.config as string | undefined) ?? '', font: 'code'},
+/** A table's props: the kit's, its sort left to the rows' own order and its status drawn in each row's heading cell. */
+function useTable(props: Props, id: string) {
+  return {...useTableProps(props, id), comparing: false, sort: null, onSortChange: undefined}
+}
+
+const tokenColumns = (tokens: (item: Item) => TokenEstimate | undefined): DataTableColumn<Item>[] => [
+  {id: 'tokens', label: tokenWords.heading, value: item => tokens(item)?.estimate, sort: 'number'},
+  {id: 'range', label: tokenWords.range, value: item => rangeOf(tokens(item)), align: 'end'},
 ]
 
-/** What each configuration loads: tool count and approximate size of the definitions a client receives. */
-function SelectionLedger(props: Props) {
-  const tableProps = useTableProps(props, 'selections')
+const rangeOf = (tokens: TokenEstimate | undefined) => (tokens ? rangeText(tokens) : undefined)
+
+/** What each configuration loads: how many tools, and the estimated tokens of the definitions a client receives. */
+function SelectionTable(props: Props) {
+  const table = useTable(props, 'selections')
   const rows = useMemo(
     () =>
       props.model.entities
         .filter(row => isSelection(row.after ?? row.before))
-        .sort((a, b) => selectionOrder.indexOf(a.id) - selectionOrder.indexOf(b.id)),
+        .sort((a, b) => selectionOrder.indexOf(a.id) - selectionOrder.indexOf(b.id))
+        .map(toItemRow),
     [props.model],
   )
-  const {before, after} = revisions(props.init)
-  const lead = headline(before, after, props.comparing)
+  const columns = useMemo<DataTableColumn<Item>[]>(
+    () => [
+      headingColumn(props, 'selection', 'Selection', 'text'),
+      {id: 'tools', label: 'Tools', value: item => item.entity.data?.tools as number, sort: 'number'},
+      ...tokenColumns(item => tokensOf(item.entity)),
+      {id: 'config', label: 'Flags', value: item => (item.entity.data?.config as string | undefined) ?? '', font: 'code'},
+    ],
+    [props.emphasis],
+  )
   if (!rows.length) return null
+  const sample = tokensOf(rows[0].after?.entity ?? rows[0].before?.entity)
   return (
-    <Group title={lead?.title ?? 'Tool definitions each configuration loads'} meta={lead?.meta}>
-      <DataTable {...tableProps} label="Selections" noun="selections" columns={selectionColumns} rows={rows} sort={null} />
+    <Group title="What each configuration loads" meta={`${tokenNote(sample)}; a real count likely falls in its range`}>
+      <DataTable {...table} label="Selections" noun="selections" columns={columns} rows={rows} />
     </Group>
   )
-}
-
-/** A toolset's tools and their definitions' size, over every lane, in the revision that tally counts. */
-const toolsetTotal = (tallies: Tallies, toolset: Entity) => {
-  const tally = tallies.get(toolset.label)
-  if (!tally) return undefined
-  return Object.values(tally).reduce((sum, lane) => ({tools: sum.tools + lane.tools, tokens: sum.tokens + lane.tokens}), {...emptyTally})
 }
 
 /** Toolsets a client only opts into, unchanged: one row each, so they don't push what every client loads down the view. */
-function OptInToolsets({props, rows, counts}: {props: Props; rows: Row[]; counts: {before: Tallies; after: Tallies}}) {
-  const tableProps = useTableProps(props, 'opt-in-toolsets')
-  const columns = useMemo<DataTableColumn<Entity>[]>(
-    () => [
-      {id: 'toolset', label: 'Toolset', value: entity => entity.label, font: 'code'},
-      {id: 'kind', label: 'Kind', value: entity => toolsetRoleText[toolsetRole(entity)]},
-      {id: 'tools', label: 'Tools', value: entity => toolsetTotal(counts.after, entity)?.tools, sort: 'number'},
-      {id: 'tokens', label: '≈ Tokens', value: entity => toolsetTotal(counts.after, entity)?.tokens, sort: 'number'},
-    ],
-    [counts],
-  )
+function OptInToolsets({props, rows, counts}: {props: Props; rows: Row[]; counts: Record<Side, Tallies>}) {
+  const table = useTable(props, 'opt-in-toolsets')
+  const total = (item: Item) => toolsetTotal(counts[item.side], item.entity.label)
+  const columns: DataTableColumn<Item>[] = [
+    headingColumn(props, 'toolset', 'Toolset', 'code'),
+    {id: 'kind', label: 'Kind', value: item => toolsetRoleText[toolsetRole(item.entity)]},
+    {id: 'tools', label: 'Tools', value: item => total(item)?.tools, sort: 'number'},
+    ...tokenColumns(item => total(item)?.tokens),
+  ]
   if (!rows.length) return null
   return (
     <Group title="Toolsets a client opts into">
-      <DataTable {...tableProps} label="Opt-in toolsets" noun="toolsets" columns={columns} rows={rows} sort={null} />
+      <DataTable {...table} label="Opt-in toolsets" noun="toolsets" columns={columns} rows={rows.map(toItemRow)} />
     </Group>
   )
-}
-
-/** The tools each feature flag enables in one revision, and their definitions' size. */
-function flagTotals(extraction: Extraction | undefined) {
-  const totals = new Map<string, {tools: number; tokens: number}>()
-  for (const entity of extraction?.entities ?? []) {
-    if (!isTool(entity)) continue
-    for (const flag of flagsOf(entity)) {
-      const total = totals.get(flag) ?? {tools: 0, tokens: 0}
-      totals.set(flag, {tools: total.tools + 1, tokens: total.tokens + tokensOf(entity)})
-    }
-  }
-  return totals
 }
 
 function FlagTable(props: Props) {
-  const tableProps = useTableProps(props, 'feature-flags')
+  const table = useTable(props, 'feature-flags')
   const rows = useMemo(() => props.model.entities.filter(row => isFlag(row.after ?? row.before)), [props.model])
-  const {after} = revisions(props.init)
-  const columns = useMemo<DataTableColumn<Entity>[]>(() => {
-    const totals = flagTotals(after)
-    return [
-      {id: 'flag', label: 'Feature flag', value: entity => entity.label, font: 'code'},
-      {id: 'tools', label: 'Tools', value: entity => totals.get(entity.label)?.tools, sort: 'number'},
-      {id: 'tokens', label: '≈ Tokens', value: entity => totals.get(entity.label)?.tokens, sort: 'number'},
-      {id: 'insiders', label: 'In insiders mode', value: entity => (entity.data?.insiders === true ? 'Yes' : 'No')},
-    ]
-  }, [after])
+  const {before, after} = revisions(props.init)
+  const totals = useMemo(() => ({before: flagTotals(before), after: flagTotals(after)}), [before, after])
+  const total = (item: Item): LaneTally | undefined => totals[item.side].get(item.entity.label)
+  const columns: DataTableColumn<Item>[] = [
+    headingColumn(props, 'flag', 'Feature flag', 'code'),
+    {id: 'tools', label: 'Tools', value: item => total(item)?.tools, sort: 'number'},
+    ...tokenColumns(item => total(item)?.tokens),
+    {id: 'insiders', label: 'In insiders mode', value: item => (item.entity.data?.insiders === true ? 'Yes' : 'No')},
+  ]
   if (!rows.length || (props.scope && !rows.some(row => props.scope!.changes.has(row.id)))) return null
   return (
     <Group title="Feature flags">
-      <DataTable {...tableProps} label="Feature flags" noun="feature flags" columns={columns} rows={rows} />
+      <DataTable {...table} label="Feature flags" noun="feature flags" columns={columns} rows={rows.map(toItemRow)} />
     </Group>
   )
 }
-
-const laneWords: Record<Lane, string> = {default: 'Default', 'opt-in': 'Opt-in', 'feature-flag': 'Feature flag'}
 
 /** How a tool is selected, as its Selection cell says it: its lane, or for a flagged tool the flag that enables it. */
 const selectionText = (tool: Entity) => (laneOf(tool) === 'feature-flag' ? flagsOf(tool).join(', ') : laneWords[laneOf(tool)])
 
 /** A flag's name is code; a lane's name is words. */
-const selectionFont = (tool: Entity) => (laneOf(tool) === 'feature-flag' ? 'code' : 'text')
-
-const laneRank: Record<Lane, number> = {default: 0, 'opt-in': 1, 'feature-flag': 2}
+const selectionFont = (item: Item) => (laneOf(item.entity) === 'feature-flag' ? 'code' : 'text')
 
 /** Tools in a toolset's table: those loaded by default first, then opt-in, then flagged, each by name. */
 const compareTools = (a: Row, b: Row) => {
   const was = a.after ?? a.before
   const now = b.after ?? b.before
   if (!was || !now) return 0
-  return laneRank[laneOf(was)] - laneRank[laneOf(now)] || (was.label < now.label ? -1 : was.label > now.label ? 1 : 0)
+  return laneRank[laneOf(was)] - laneRank[laneOf(now)] || was.label.localeCompare(now.label)
 }
 
-const toolColumns: DataTableColumn<Entity>[] = [
-  {id: 'tool', label: 'Tool', value: entity => entity.label, font: 'code'},
-  {id: 'selection', label: 'Selection', value: selectionText, font: selectionFont},
-  {id: 'access', label: 'Access', value: accessOf},
-  {id: 'tokens', label: '≈ Tokens', value: tokensOf, sort: 'number'},
-]
-
 /** A lane's measure: one revision's, or in diff mode the old value struck through before the new one, then its unit. */
-function measure(props: Props, before: number, after: number, unit: (n: number) => string, prefix = ''): ReactNode {
+function measure(props: Props, before: number, after: number, unit: string): ReactNode {
   const shown = props.pane === 'before' ? before : after
-  if (!props.comparing || before === after || !props.diff) return `${prefix}${shown.toLocaleString('en-US')} ${unit(shown)}`
+  if (!props.comparing || before === after || !props.diff) return `${formatCount(shown)} ${unit}`
   return (
     <>
-      <ValueChange variant="text" before={`${prefix}${before.toLocaleString('en-US')}`} after={`${prefix}${after.toLocaleString('en-US')}`} /> {unit(after)}
+      <ValueChange variant="text" before={formatCount(before)} after={formatCount(after)} /> {unit}
     </>
   )
 }
 
-const defaultUnit = () => 'by default'
-const tokenUnit = () => 'tokens'
-
 /** A tool behind a feature flag in both revisions that didn't change. */
-const isFlaggedAndUnchanged = (row: Row) =>
-  !isChanged(row) && [row.before, row.after].every(tool => !tool || laneOf(tool) === 'feature-flag')
+const isFlaggedAndUnchanged = (row: Row) => !isChanged(row) && [row.before, row.after].every(tool => !tool || laneOf(tool) === 'feature-flag')
 
-/** Whether a tool changed in a way its table row doesn't show: its parameters, description or toolset. */
-const changedBeyondRow = (row: Row) =>
-  !!row.before &&
-  !!row.after &&
-  isChanged(row) &&
-  (signatureOf(row.before) !== signatureOf(row.after) ||
-    row.before.data?.description !== row.after.data?.description ||
-    toolsetOf(row.before) !== toolsetOf(row.after))
+/** A modified tool's changes beyond its row's columns: its parameters, its description and any other field. */
+function definitionChanges(row: Row): ReactNode[] {
+  const was = row.before
+  const now = row.after
+  if (!was || !now || row.status !== 'modified') return []
+  const changes: ReactNode[] = []
+  if (signatureOf(was) !== signatureOf(now))
+    changes.push(
+      <Fact key="parameters" label="Parameters">
+        <ValueList
+          label="Parameters"
+          layout="lines"
+          font="code"
+          items={listDiff(parameterLines(was), parameterLines(now))
+            .filter(item => item.op !== 'same')
+            .map(item => ({key: item.key, label: item.text, change: item.op === 'same' ? undefined : item.op, was: item.was}))}
+        />
+      </Fact>,
+    )
+  if (descriptionOf(was) !== descriptionOf(now))
+    changes.push(
+      <Fact key="description" label="Description">
+        <ProseDiff before={descriptionOf(was)} after={descriptionOf(now)} />
+      </Fact>,
+    )
+  const lines = [
+    ...fieldLines(row, {exclude: [...shownToolFields, ...leafToolFields]}),
+    ...leafToolFields.flatMap(field =>
+      fieldLines(row, {object: field})
+        .filter(line => !shownLeaves[field]?.test(line.key))
+        .map(line => ({...line, key: `${field}.${line.key}`})),
+    ),
+  ]
+  for (const line of lines)
+    changes.push(
+      <Fact key={line.key} label={<Code>{line.key}</Code>} font="code">
+        <FieldValue line={line} />
+      </Fact>,
+    )
+  return changes
+}
+
+/** One field's change: the members a list gained and lost, the paths that changed in a deep value, or old and new. */
+function FieldValue({line}: {line: FieldLine}) {
+  if (line.details)
+    return <Text>{`changed at ${line.details.paths.join(', ')}${line.details.more ? ` and ${line.details.more} more` : ''}`}</Text>
+  if (line.members)
+    return (
+      <ValueList
+        label={line.key}
+        font="code"
+        items={[
+          ...line.members.removed.map(member => ({key: `removed:${member}`, label: member, change: 'removed' as const})),
+          ...line.members.added.map(member => ({key: `added:${member}`, label: member, change: 'added' as const})),
+        ]}
+      />
+    )
+  return <ValueChange variant="text" font="code" before={line.before} after={line.after} />
+}
 
 /**
- * A toolset: its tools as a table (how each is selected, its access and its definition's size), headed by what the
- * toolset loads by default.
+ * A toolset: its tools as a table (how each is selected, its access and its definition's estimated tokens), headed by
+ * what the toolset loads by default. In the diff, a tool whose definition changed says how on its own row.
  */
-function ToolsetGroup({props, toolset, rows, counts}: {props: Props; toolset: Item; rows: Row[]; counts: {before: Tallies; after: Tallies}}) {
+function ToolsetGroup({props, toolset, rows, counts}: {props: Props; toolset: ToolsetItem; rows: Row[]; counts: Record<Side, Tallies>}) {
   const id = toolset.entity.label
-  const tableProps = useTableProps(props, `toolset:${id}`)
+  const table = useTable(props, `toolset:${id}`)
   // Without the Changes scope, tools behind a feature flag that didn't change are counted here and listed by flag in the
   // Feature flags table, so the toolset's table holds what a client can select.
   const flagged = useMemo(() => (props.scope ? [] : rows.filter(isFlaggedAndUnchanged)), [rows, props.scope])
-  const sorted = useMemo(() => rows.filter(row => !flagged.includes(row)).sort(compareTools), [rows, flagged])
+  const sorted = useMemo(() => rows.filter(row => !flagged.includes(row)).sort(compareTools).map(toItemRow), [rows, flagged])
+  const changes = useMemo(
+    () => new Map(props.diff ? rows.map(row => [row.id, definitionChanges(row)] as const).filter(([, list]) => list.length) : []),
+    [rows, props.diff],
+  )
+  const columns: DataTableColumn<Item>[] = [
+    headingColumn(props, 'tool', 'Tool', 'code'),
+    {id: 'selection', label: 'Selection', value: item => selectionText(item.entity), font: selectionFont},
+    {id: 'access', label: 'Access', value: item => accessOf(item.entity)},
+    ...tokenColumns(item => tokensOf(item.entity)),
+    {
+      id: 'definition',
+      label: 'Definition',
+      value: item => parameterNames(item.entity).join(', '),
+      // The diff draws a changed definition's changes itself; otherwise the cell lists the version's parameters.
+      render: item => {
+        const list = changes.get(item.row.id)
+        if (list) return <Facts>{list}</Facts>
+        const names = parameterNames(item.entity)
+        return names.length ? <ValueList label="Parameters" font="code" items={names.map(name => ({key: name, label: name}))} /> : undefined
+      },
+      changed: () => false,
+      wrap: true,
+      sort: false,
+    },
+  ]
   const was = counts.before.get(id)?.default ?? emptyTally
   const now = counts.after.get(id)?.default ?? emptyTally
-  const role = toolsetRole(toolset.entity)
   const meta = (
     <>
-      {toolsetRoleText[role]}
+      {toolsetRoleText[toolsetRole(toolset.entity)]}
       {(was.tools > 0 || now.tools > 0) && (
         <>
           {' · '}
-          {measure(props, was.tools, now.tools, defaultUnit)}
+          {measure(props, was.tools, now.tools, 'by default')}
           {' · '}
-          {measure(props, was.tokens, now.tokens, tokenUnit, '≈')}
+          {measure(props, (was.tokens ?? noTokens).estimate, (now.tokens ?? noTokens).estimate, 'tokens')}
         </>
       )}
       {flagged.length > 0 && ` · ${flagged.length} behind feature flags`}
@@ -415,109 +495,8 @@ function ToolsetGroup({props, toolset, rows, counts}: {props: Props; toolset: It
           Its tools are defined by the remote server, not this repository.
         </Text>
       ) : (
-        <DataTable {...tableProps} label={`${id} tools`} noun="tools" columns={toolColumns} rows={sorted} sort={null} />
+        <DataTable {...table} label={`${id} tools`} noun="tools" columns={columns} rows={sorted} />
       )}
     </Group>
-  )
-}
-
-/** A tool's parameters from its signature, by name (with `?` when optional), each with its type. */
-const parameters = (tool: Entity): Map<string, string> => {
-  const signature = signatureOf(tool).replace(/^\(|\)$/g, '')
-  const result = new Map<string, string>()
-  for (const parameter of signature ? signature.split(/, (?=[a-zA-Z_][a-zA-Z0-9_]*\??: )/) : []) {
-    const colon = parameter.indexOf(': ')
-    result.set(parameter.slice(0, colon), parameter.slice(colon + 2))
-  }
-  return result
-}
-
-const bareName = (name: string) => name.replace(/\?$/, '')
-
-/** Facts for a changed signature: parameters gained or lost by name, then each kept parameter whose type changed. */
-function parameterFacts(was: Entity, now: Entity): ReactNode[] {
-  const before = parameters(was)
-  const after = parameters(now)
-  const beforeNames = new Map([...before.keys()].map(name => [bareName(name), name]))
-  const afterNames = new Map([...after.keys()].map(name => [bareName(name), name]))
-  const facts: ReactNode[] = []
-  const lost = [...beforeNames.keys()].filter(name => !afterNames.has(name))
-  const gained = [...afterNames.keys()].filter(name => !beforeNames.has(name))
-  if (lost.length || gained.length)
-    facts.push(
-      <Fact key="parameters" label="Parameters" font="code">
-        <ValueChange font="code" before={[...beforeNames.keys()]} after={[...afterNames.keys()]} />
-      </Fact>,
-    )
-  for (const [name, wasName] of beforeNames) {
-    const nowName = afterNames.get(name)
-    if (!nowName) continue
-    const wasType = `${wasName.endsWith('?') ? 'optional ' : ''}${before.get(wasName)}`
-    const nowType = `${nowName.endsWith('?') ? 'optional ' : ''}${after.get(nowName)}`
-    if (wasType !== nowType)
-      facts.push(
-        <Fact key={`parameter:${name}`} label={name} font="code">
-          <ValueChange variant="text" font="code" before={wasType} after={nowType} />
-        </Fact>,
-      )
-  }
-  return facts
-}
-
-
-/** In the diff, the tools whose definitions changed beyond their table rows, a card each saying how. */
-function DefinitionChanges({props}: {props: Props}) {
-  const rows = useMemo(
-    () =>
-      props.diff
-        ? props.model.entities.filter(row => isTool(row.after ?? row.before) && changedBeyondRow(row)).sort(compareTools)
-        : [],
-    [props.model, props.diff],
-  )
-  if (!rows.length) return null
-  return (
-    <Group title="Changed definitions">
-      <Stack gap={2}>
-        {rows.map(row => (
-          <ToolCard key={row.id} row={row} props={props} />
-        ))}
-      </Stack>
-    </Group>
-  )
-}
-
-/** A tool whose definition changed beyond its table row: each changed field with its old and new value. */
-function ToolCard({row, props}: {row: Row; props: Props}) {
-  const was = row.before!
-  const now = row.after!
-  const facts: ReactNode[] = []
-  if (toolsetOf(was) !== toolsetOf(now))
-    facts.push(
-      <Fact key="toolset" label="Toolset" font="code">
-        <ValueChange variant="text" font="code" before={toolsetOf(was)} after={toolsetOf(now)} />
-      </Fact>,
-    )
-  if (signatureOf(was) !== signatureOf(now)) facts.push(...parameterFacts(was, now))
-  if (was.data?.description !== now.data?.description)
-    facts.push(
-      <Fact key="description" label="Description">
-        <ValueChange variant="text" before={String(was.data?.description ?? '')} after={String(now.data?.description ?? '')} />
-      </Fact>,
-    )
-  return (
-    <EntityCard
-      id={row.id}
-      label={now.label}
-      titleFont="code"
-      subtitle={toolsetOf(now)}
-      subtitleFont="code"
-      selected={props.selectedId === row.id}
-      onSelect={props.onSelect}
-      change={row}
-      emphasis={props.emphasis(row)}
-      mark="modified"
-    >
-      {facts.length > 0 && <Facts>{facts}</Facts>}
-    </EntityCard>
   )
 }

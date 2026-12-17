@@ -7,7 +7,7 @@ cases:
       protocolVersion: 0
       schema: api/v0
       entities:
-        - {id: 'selection:default', kind: selection, label: Default, data: {signature: '47 tools', tools: 47, approxTokens: 26348}}
+        - {id: 'selection:default', kind: selection, label: Default, data: {signature: '47 tools', tools: 47, tokens: {estimate: 34200, low: 24381, high: 53345, estimator: '1', family: typical}}}
       relationships: []
     expect:
       default-selection-tool-budget:
@@ -26,8 +26,8 @@ cases:
       protocolVersion: 0
       schema: api/v0
       entities:
-        - {id: 'selection:default', kind: selection, label: Default, data: {signature: '40 tools', tools: 40, approxTokens: 22490}}
-        - {id: 'selection:all', kind: selection, label: All toolsets, data: {signature: '97 tools', tools: 97, approxTokens: 59776}}
+        - {id: 'selection:default', kind: selection, label: Default, data: {signature: '40 tools', tools: 40, tokens: {estimate: 24910, low: 17760, high: 38850, estimator: '1', family: typical}}}
+        - {id: 'selection:all', kind: selection, label: All toolsets, data: {signature: '97 tools', tools: 97, tokens: {estimate: 75645, low: 53522, high: 118536, estimator: '1', family: typical}}}
       relationships: []
     expect:
       default-selection-tool-budget:

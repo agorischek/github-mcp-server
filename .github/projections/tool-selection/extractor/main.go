@@ -32,10 +32,6 @@ var probeSource []byte
 
 const probeConstraint = "//go:build ignore\n"
 
-// approxBytesPerToken estimates tokens from JSON bytes. Tool definitions are
-// dense JSON, so this is a rough, tokenizer-independent figure.
-const approxBytesPerToken = 4
-
 func main() {
 	extractor.Main(extract)
 }
@@ -60,8 +56,14 @@ func extract(request *extractor.Request) (extractor.Extraction, error) {
 	if err != nil {
 		return extractor.Extraction{}, err
 	}
-	return shape(report, toolSources(root, files)), nil
+	return shape(report, toolSources(root, files), func(text string) (extractor.TokenEstimate, error) {
+		return request.EstimateTokens(text, "")
+	})
 }
+
+// estimator estimates a text's tokens with the token estimator the
+// definition's tokens names.
+type estimator func(text string) (extractor.TokenEstimate, error)
 
 func runProbe(root string) (*report, error) {
 	scratch, err := os.MkdirTemp("", "tool-selection-probe")
@@ -111,12 +113,12 @@ type report struct {
 	} `json:"toolsets"`
 	Tools      []tool `json:"tools"`
 	Selections []struct {
-		ID       string   `json:"id"`
-		Label    string   `json:"label"`
-		Config   string   `json:"config"`
-		Tools    []string `json:"tools"`
-		Bytes    int      `json:"bytes"`
-		Toolsets []string `json:"toolsets"`
+		ID          string   `json:"id"`
+		Label       string   `json:"label"`
+		Config      string   `json:"config"`
+		Tools       []string `json:"tools"`
+		Definitions string   `json:"definitions"`
+		Toolsets    []string `json:"toolsets"`
 	} `json:"selections"`
 	Flags []struct {
 		Name     string `json:"name"`
@@ -133,7 +135,7 @@ type tool struct {
 	Annotations            map[string]any  `json:"annotations"`
 	InputSchema            json.RawMessage `json:"inputSchema"`
 	HasOutputSchema        bool            `json:"hasOutputSchema"`
-	Bytes                  int             `json:"bytes"`
+	Definition             string          `json:"definition"`
 	InDefault              bool            `json:"inDefault"`
 	InDefaultReadOnly      bool            `json:"inDefaultReadOnly"`
 	InDefaultInsiders      bool            `json:"inDefaultInsiders"`
@@ -166,7 +168,7 @@ func selectionOf(t tool) string {
 	}
 }
 
-func shape(r *report, sources map[string]string) extractor.Extraction {
+func shape(r *report, sources map[string]string, estimate estimator) (extractor.Extraction, error) {
 	extraction := extractor.Extraction{Schema: "api/v0", Metadata: map[string]any{}}
 
 	defaultToolsets := map[string]bool{}
@@ -196,6 +198,10 @@ func shape(r *report, sources map[string]string) extractor.Extraction {
 
 	for _, t := range r.Tools {
 		selection := selectionOf(t)
+		tokens, err := estimate(t.Definition)
+		if err != nil {
+			return extractor.Extraction{}, fmt.Errorf("estimate %s's tokens: %w", t.Name, err)
+		}
 		var schema any
 		if len(t.InputSchema) > 0 {
 			_ = json.Unmarshal(t.InputSchema, &schema)
@@ -210,7 +216,8 @@ func shape(r *report, sources map[string]string) extractor.Extraction {
 			"description":     t.Description,
 			"inputSchema":     schema,
 			"hasOutputSchema": t.HasOutputSchema,
-			"size":            map[string]any{"bytes": t.Bytes, "approxTokens": approxTokens(t.Bytes)},
+			"bytes":           len(t.Definition),
+			"tokens":          tokens,
 			"availability": map[string]any{
 				"byName":          t.ByName,
 				"byToolset":       t.ByToolset,
@@ -218,7 +225,7 @@ func shape(r *report, sources map[string]string) extractor.Extraction {
 				"defaultInsiders": t.InDefaultInsiders,
 				"appOnly":         t.AppOnly,
 			},
-			"attributes": toolAttributes(t, selection),
+			"attributes": toolAttributes(t, selection, tokens),
 		}
 		if t.Annotations != nil {
 			data["annotations"] = t.Annotations
@@ -271,31 +278,42 @@ func shape(r *report, sources map[string]string) extractor.Extraction {
 		})
 	}
 
+	// A selection's tokens are estimated over the definitions a client lists
+	// for it, as one text, rather than summed from its tools' estimates: the
+	// list is what a model reads, and one estimate keeps one range.
 	for _, s := range r.Selections {
-		tokens := approxTokens(s.Bytes)
+		tokens, err := estimate(s.Definitions)
+		if err != nil {
+			return extractor.Extraction{}, fmt.Errorf("estimate the %s selection's tokens: %w", s.ID, err)
+		}
 		extraction.Entities = append(extraction.Entities, extractor.Entity{
 			ID:    "selection:" + s.ID,
 			Kind:  "selection",
 			Label: s.Label,
 			Data: map[string]any{
-				"signature":    fmt.Sprintf("%d tools · %s bytes · ≈%s tokens", len(s.Tools), thousands(s.Bytes), thousands(tokens)),
-				"config":       s.Config,
-				"tools":        len(s.Tools),
-				"bytes":        s.Bytes,
-				"approxTokens": tokens,
-				"toolsets":     s.Toolsets,
+				"signature": fmt.Sprintf("%d tools · %s", len(s.Tools), tokensText(tokens)),
+				"config":    s.Config,
+				"tools":     len(s.Tools),
+				"bytes":     len(s.Definitions),
+				"tokens":    tokens,
+				"toolsets":  s.Toolsets,
 			},
 		})
 		if s.ID == "default" {
 			extraction.Metadata["defaultTools"] = len(s.Tools)
-			extraction.Metadata["defaultBytes"] = s.Bytes
+			extraction.Metadata["defaultTokens"] = tokens.Estimate
 		}
 	}
-	extraction.Metadata["approxBytesPerToken"] = approxBytesPerToken
-	return extraction
+	return extraction, nil
 }
 
-func toolAttributes(t tool, selection string) []any {
+// tokensText writes an estimate with the range a real count is expected to
+// fall in: "26,348 tokens (24,100–28,900)".
+func tokensText(tokens extractor.TokenEstimate) string {
+	return fmt.Sprintf("%s tokens (%s–%s)", thousands(tokens.Estimate), thousands(tokens.Low), thousands(tokens.High))
+}
+
+func toolAttributes(t tool, selection string, tokens extractor.TokenEstimate) []any {
 	value := selection
 	switch selection {
 	case selectionOptIn:
@@ -314,7 +332,7 @@ func toolAttributes(t tool, selection string) []any {
 	return []any{
 		attribute("selection", value, false),
 		attribute("access", access, true),
-		attribute("size", "≈"+thousands(approxTokens(t.Bytes))+" tokens", true),
+		attribute("size", tokensText(tokens), true),
 	}
 }
 
@@ -437,11 +455,7 @@ func toolSources(root string, files []string) map[string]string {
 	return sources
 }
 
-func approxTokens(bytes int) int {
-	return (bytes + approxBytesPerToken - 1) / approxBytesPerToken
-}
-
-func thousands(n int) string {
+func thousands(n int64) string {
 	s := fmt.Sprint(n)
 	for i := len(s) - 3; i > 0; i -= 3 {
 		s = s[:i] + "," + s[i:]

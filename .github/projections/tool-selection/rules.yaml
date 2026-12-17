@@ -18,15 +18,15 @@ rules:
       select: default-selection
       expression: item.data.tools <= 40
       message: >-
-        'The default selection loads ' + string(item.data.tools) + ' tools, over the budget of 40.'
+        'The default selection loads ' + prose.number(item.data.tools) + ' tools, over the budget of 40.'
   - id: default-selection-token-budget
-    description: The default selection's tool definitions stay at or under about 25,000 tokens (JSON bytes ÷ 4).
+    description: The default selection's tool definitions stay at or under 25,000 tokens, as the extractor estimates them (the definition's token estimator).
     enforcement: advisory
     must:
       select: default-selection
-      expression: item.data.approxTokens <= 25000
+      expression: item.data.tokens.estimate <= 25000
       message: >-
-        'The default selection loads about ' + string(item.data.approxTokens) + ' tokens of tool definitions, over the budget of 25,000.'
+        'The default selection loads an estimated ' + prose.number(item.data.tokens.estimate) + ' tokens of tool definitions (likely ' + prose.number(item.data.tokens.low) + ' to ' + prose.number(item.data.tokens.high) + '), over the budget of 25,000.'
   - id: opt-in-tools-stay-selectable
     description: A tool left out of the default selection can still be enabled on its own by naming it (X-MCP-Tools or --tools).
     enforcement: required

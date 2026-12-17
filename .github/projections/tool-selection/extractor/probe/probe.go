@@ -37,7 +37,7 @@ type toolFact struct {
 	Annotations            json.RawMessage `json:"annotations,omitempty"`
 	InputSchema            json.RawMessage `json:"inputSchema,omitempty"`
 	HasOutputSchema        bool            `json:"hasOutputSchema"`
-	Bytes                  int             `json:"bytes"`
+	Definition             string          `json:"definition"`
 	InDefault              bool            `json:"inDefault"`
 	InDefaultReadOnly      bool            `json:"inDefaultReadOnly"`
 	InDefaultInsiders      bool            `json:"inDefaultInsiders"`
@@ -52,13 +52,15 @@ type toolFact struct {
 	Aliases                []string        `json:"aliases,omitempty"`
 }
 
+// selectionFact is one configuration's selection. Definitions is the JSON
+// array of its tools' definitions, as a client lists them.
 type selectionFact struct {
-	ID       string   `json:"id"`
-	Label    string   `json:"label"`
-	Config   string   `json:"config"`
-	Tools    []string `json:"tools"`
-	Bytes    int      `json:"bytes"`
-	Toolsets []string `json:"toolsets"`
+	ID          string   `json:"id"`
+	Label       string   `json:"label"`
+	Config      string   `json:"config"`
+	Tools       []string `json:"tools"`
+	Definitions string   `json:"definitions"`
+	Toolsets    []string `json:"toolsets"`
 }
 
 type flagFact struct {
@@ -111,12 +113,12 @@ func names(tools []inventory.ServerTool) map[string]bool {
 	return set
 }
 
-func definitionBytes(tool inventory.ServerTool) int {
+func definition(tool inventory.ServerTool) string {
 	encoded, err := json.Marshal(tool.Tool)
 	if err != nil {
 		fail(fmt.Errorf("marshal %s: %w", tool.Tool.Name, err))
 	}
-	return len(encoded)
+	return string(encoded)
 }
 
 func raw(value any) json.RawMessage {
@@ -169,17 +171,24 @@ func appOnly(tool inventory.ServerTool) bool {
 
 func selection(id, label, cfg string, tools []inventory.ServerTool) selectionFact {
 	fact := selectionFact{ID: id, Label: label, Config: cfg, Tools: []string{}, Toolsets: []string{}}
+	sorted := slices.Clone(tools)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Tool.Name < sorted[j].Tool.Name })
 	toolsets := map[string]bool{}
-	for _, tool := range tools {
+	definitions := make([]any, 0, len(sorted))
+	for _, tool := range sorted {
 		fact.Tools = append(fact.Tools, tool.Tool.Name)
-		fact.Bytes += definitionBytes(tool)
+		definitions = append(definitions, tool.Tool)
 		toolsets[string(tool.Toolset.ID)] = true
 	}
 	for id := range toolsets {
 		fact.Toolsets = append(fact.Toolsets, id)
 	}
-	sort.Strings(fact.Tools)
 	sort.Strings(fact.Toolsets)
+	encoded, err := json.Marshal(definitions)
+	if err != nil {
+		fail(fmt.Errorf("marshal selection %s: %w", id, err))
+	}
+	fact.Definitions = string(encoded)
 	return fact
 }
 
@@ -199,25 +208,25 @@ func main() {
 
 	// The definition each tool name lists with: the stock variant, else the
 	// first feature flag (in name order) that makes the name available.
-	definition := map[string]inventory.ServerTool{}
+	listed := map[string]inventory.ServerTool{}
 	enabler := map[string][]string{}
 	for _, tool := range all {
-		definition[tool.Tool.Name] = tool
+		listed[tool.Tool.Name] = tool
 	}
 	withFlag := map[string]map[string]bool{}
 	for _, flag := range flags {
 		tools := available(config{toolsets: []string{"all"}, flags: []string{flag}})
 		withFlag[flag] = names(tools)
 		for _, tool := range tools {
-			if _, ok := definition[tool.Tool.Name]; !ok {
-				definition[tool.Tool.Name] = tool
+			if _, ok := listed[tool.Tool.Name]; !ok {
+				listed[tool.Tool.Name] = tool
 				enabler[tool.Tool.Name] = []string{flag}
 			}
 		}
 	}
 	for _, tool := range allInsiders {
-		if _, ok := definition[tool.Tool.Name]; !ok {
-			definition[tool.Tool.Name] = tool
+		if _, ok := listed[tool.Tool.Name]; !ok {
+			listed[tool.Tool.Name] = tool
 			enabler[tool.Tool.Name] = insiders
 		}
 	}
@@ -241,8 +250,8 @@ func main() {
 		out.Toolsets = append(out.Toolsets, toolsets[id])
 	}
 
-	for _, name := range sortedKeys(definition) {
-		tool := definition[name]
+	for _, name := range sortedKeys(listed) {
+		tool := listed[name]
 		fact := toolFact{
 			Name:              name,
 			Toolset:           string(tool.Toolset.ID),
@@ -251,7 +260,7 @@ func main() {
 			Annotations:       raw(tool.Tool.Annotations),
 			InputSchema:       raw(tool.Tool.InputSchema),
 			HasOutputSchema:   raw(tool.Tool.OutputSchema) != nil,
-			Bytes:             definitionBytes(tool),
+			Definition:        definition(tool),
 			InDefault:         inDefault[name],
 			InDefaultReadOnly: inDefaultReadOnly[name],
 			InDefaultInsiders: inDefaultInsiders[name],
