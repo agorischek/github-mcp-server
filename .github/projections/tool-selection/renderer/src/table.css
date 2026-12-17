@@ -1,22 +1,41 @@
 /*
- * A row's change status as the kit's glyph, right-aligned in its heading cell, rather than a trailing Change column,
- * which DataTable draws whenever it is given `comparing`. The heading cell's select button takes the cell's width, so
- * the glyph can sit at its end.
+ * A row's change status at the end of its heading cell, right-aligned, so every row's icon in a table forms one
+ * column: placement A of githubnext/projections#1241 (DataTable `statusPlacement: 'heading'`), reproduced here until a
+ * release ships it. Its geometry follows that change's table-status.css: the icon is an even square as wide and tall
+ * as the text (1em, rounded to 2px), a space-2 gap after the name, at the cell's end so its right inset is the cell's
+ * own padding, centred down the cell on whole pixels.
+ *
+ * The wrappers the kit puts around a first column's rendered content (the select button, its text and, outside the
+ * diff, its reserve and the version shown in it) fill the cell, across and down, so the icon reaches the cell's end and
+ * is centred in the cell's own height, as it is when the kit places it.
  */
-.pk .pk-table-first > .pk-table-select {
-  flex: 1 1 auto;
-}
-/* The glyph keeps out of the name's line, so the name stays a label centred in its row. */
-.tool-selection-heading {
-  position: relative;
-  display: block;
-  flex: 1 1 auto;
-  padding-inline-end: var(--projections-space-5);
-}
-.tool-selection-status {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
+.pk .pk-table-first:has(.tool-selection-heading) > *,
+.pk .pk-table-first:has(.tool-selection-heading) .pk-table-select > *,
+.pk .pk-table-first:has(.tool-selection-heading) .pk-table-reserve > * {
   display: flex;
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+}
+/* The version shown stays where its reserve puts it, as #1241 keeps a column's rendered content (table.css). */
+.pk .pk-table-first .pk-table-reserve > .pk-table-text:not(.pk-label) {
+  top: 0;
+  translate: none;
+}
+.tool-selection-heading {
+  display: flex;
+  flex: 1 1 auto;
   align-items: center;
+  align-self: stretch;
+  column-gap: var(--projections-space-2);
+  min-width: 0;
+}
+.pk .tool-selection-glyph {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: round(nearest, 1em, 2px);
+  height: round(nearest, 1em, 2px);
+  margin-inline-start: auto;
 }

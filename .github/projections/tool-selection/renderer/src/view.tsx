@@ -52,7 +52,6 @@ import {
   noTokens,
   parameterLines,
   parameterNames,
-  rangeText,
   signatureOf,
   tallies,
   tokensOf,
@@ -127,9 +126,9 @@ export const options: ViewOptions = {
         type: 'fact' as const,
         id: 'default-tokens',
         count: now.tokens.estimate,
-        noun: {singular: 'default token', plural: 'default tokens'},
+        noun: {singular: 'estimated default token', plural: 'estimated default tokens'},
         ids: [defaultSelectionId],
-        description: `Estimated tokens of the tool definitions the default selection loads; a real count likely falls in ${rangeText(now.tokens)}. ${tokenNote(now.tokens)}.`,
+        description: `Estimated tokens of the tool definitions the default selection loads. ${tokenNote(now.tokens)}.`,
         ...summaryChange(was?.tokens.estimate, now.tokens.estimate),
       })
     return facts
@@ -236,8 +235,10 @@ export function View(props: Props) {
 }
 
 /**
- * A table's first column: the row's name, with its change status as the kit's glyph at the end of the cell rather than
- * in a Change column of its own. Plain text when the row is unchanged, so the kit sets it as a label.
+ * A table's first column: the row's name, with its change status as the kit's glyph at the end of the cell, right-
+ * aligned so a table's icons line up, rather than in a Change column of its own (placement A of
+ * githubnext/projections#1241, which table.css reproduces). Plain text when the row is unchanged, so the kit sets it as
+ * a label.
  */
 function headingColumn(props: Props, id: string, label: string, font: 'text' | 'code'): DataTableColumn<Item> {
   return {
@@ -249,10 +250,12 @@ function headingColumn(props: Props, id: string, label: string, font: 'text' | '
       if (!isChanged(item.row)) return item.entity.label
       return (
         <span className="tool-selection-heading">
-          {font === 'code' ? <Identifier>{item.entity.label}</Identifier> : <span>{item.entity.label}</span>}
-          <span className="tool-selection-status">
-            <ChangeGlyph change={item.row} emphasis={props.emphasis(item.row)} />
-          </span>
+          {font === 'code' ? (
+            <Identifier className="pk-label">{item.entity.label}</Identifier>
+          ) : (
+            <span className="pk-label">{item.entity.label}</span>
+          )}
+          <ChangeGlyph change={item.row} emphasis={props.emphasis(item.row)} className="tool-selection-glyph pk-pixel-centred" />
         </span>
       )
     },
@@ -266,10 +269,7 @@ function useTable(props: Props, id: string) {
 
 const tokenColumns = (tokens: (item: Item) => TokenEstimate | undefined): DataTableColumn<Item>[] => [
   {id: 'tokens', label: tokenWords.heading, value: item => tokens(item)?.estimate, sort: 'number'},
-  {id: 'range', label: tokenWords.range, value: item => rangeOf(tokens(item)), align: 'end'},
 ]
-
-const rangeOf = (tokens: TokenEstimate | undefined) => (tokens ? rangeText(tokens) : undefined)
 
 /** What each configuration loads: how many tools, and the estimated tokens of the definitions a client receives. */
 function SelectionTable(props: Props) {
@@ -294,7 +294,7 @@ function SelectionTable(props: Props) {
   if (!rows.length) return null
   const sample = tokensOf(rows[0].after?.entity ?? rows[0].before?.entity)
   return (
-    <Group title="What each configuration loads" meta={`${tokenNote(sample)}; a real count likely falls in its range`}>
+    <Group title="What each configuration loads" meta={tokenNote(sample)}>
       <DataTable {...table} label="Selections" noun="selections" columns={columns} rows={rows} />
     </Group>
   )
@@ -472,7 +472,7 @@ function ToolsetGroup({props, toolset, rows, counts}: {props: Props; toolset: To
           {' · '}
           {measure(props, was.tools, now.tools, 'by default')}
           {' · '}
-          {measure(props, (was.tokens ?? noTokens).estimate, (now.tokens ?? noTokens).estimate, 'tokens')}
+          {measure(props, (was.tokens ?? noTokens).estimate, (now.tokens ?? noTokens).estimate, tokenWords.unit)}
         </>
       )}
       {flagged.length > 0 && ` · ${flagged.length} behind feature flags`}

@@ -47,7 +47,7 @@ export const shownLeaves: Record<string, RegExp> = {
 }
 
 export const tokenWords = {
-  heading: 'Tokens',
-  range: 'Likely range',
+  heading: 'Estimated tokens',
+  unit: 'estimated tokens',
   note: 'Estimated with Projections’ token estimator',
 }

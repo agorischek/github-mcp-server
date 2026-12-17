@@ -131,10 +131,6 @@ export function toolsText(n: number, locale?: string) {
   return `${formatCount(n, locale)} ${n === 1 ? 'tool' : 'tools'}`
 }
 
-export function rangeText(tokens: TokenEstimate, locale?: string) {
-  return `${formatCount(tokens.low, locale)}–${formatCount(tokens.high, locale)}`
-}
-
 /** The default selection in one revision: how many tools it loads and their definitions' estimated tokens. */
 export function defaultSelection(extraction: Extraction | undefined) {
   const entity = extraction?.entities.find(item => item.id === defaultSelectionId)
