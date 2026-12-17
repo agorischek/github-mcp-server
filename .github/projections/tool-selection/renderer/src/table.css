@@ -1,0 +1,22 @@
+/*
+ * A row's change status as the kit's glyph, right-aligned in its heading cell, rather than a trailing Change column,
+ * which DataTable draws whenever it is given `comparing`. The heading cell's select button takes the cell's width, so
+ * the glyph can sit at its end.
+ */
+.pk .pk-table-first > .pk-table-select {
+  flex: 1 1 auto;
+}
+/* The glyph keeps out of the name's line, so the name stays a label centred in its row. */
+.tool-selection-heading {
+  position: relative;
+  display: block;
+  flex: 1 1 auto;
+  padding-inline-end: var(--projections-space-5);
+}
+.tool-selection-status {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: flex;
+  align-items: center;
+}
