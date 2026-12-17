@@ -23,6 +23,10 @@
       ".github/projections/tool-selection/renderer/vite.config.ts"
     ]
   },
+  "tokens": {
+    "estimator": "1",
+    "family": "typical"
+  },
   "execution": {
     "timeoutMs": 600000,
     "determinism": "environmental",
